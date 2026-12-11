@@ -1,3 +1,4 @@
+mod brand;
 mod components;
 mod fixture;
 mod studio;

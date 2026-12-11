@@ -124,28 +124,12 @@ impl Studio {
                 row()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .size(px(18.))
-                            .rounded(px(5.))
-                            .bg(rgb(0x5fe3c6))
-                            .text_color(rgb(0x0f2a2e))
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(metrics::BODY))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::default()
-                                    .data(include_bytes!("../assets/motive-mark.svg"))
-                                    .size(px(18.)),
-                            ),
-                    )
+                    .child(crate::ui::brand::mark(20., self.dark))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(15.))
-                            .child("motive"),
+                            .child("Motive"),
                     )
                     .child(div().mx(px(6.)).w(px(1.)).h(px(18.)).bg(p.line))
                     .child(self.panel_button(

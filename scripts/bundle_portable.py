@@ -213,6 +213,7 @@ def main():
         for directory in ['MacOS', 'Frameworks', 'PlugIns', 'Resources']:
             (contents / directory).mkdir(parents=True)
         shutil.copy2(executable, contents / 'MacOS/motive')
+        shutil.copy2(ROOT / 'brand/app-icon/AppIcon.icns', contents / 'Resources/AppIcon.icns')
         shutil.copy2(OBS / 'MacOS/obs-ffmpeg-mux', contents / 'MacOS/obs-ffmpeg-mux')
         for name in ['ffmpeg', 'ffprobe']:
             shutil.copy2(ROOT / 'target/portable-tools/build' / name, contents / 'MacOS' / name)
@@ -250,7 +251,7 @@ def main():
         with (contents / 'Info.plist').open('wb') as stream:
             plistlib.dump({
                 'CFBundleIdentifier': 'local.motive.studio', 'CFBundleName': 'Motive',
-                'CFBundleDisplayName': 'Motive', 'CFBundleExecutable': 'motive',
+                'CFBundleDisplayName': 'Motive', 'CFBundleExecutable': 'motive', 'CFBundleIconFile': 'AppIcon',
                 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '0.1.0',
                 'CFBundleVersion': args.bundle_version, 'LSMinimumSystemVersion': '15.0',
                 'NSHighResolutionCapable': True, 'LSAppNapIsDisabled': True,

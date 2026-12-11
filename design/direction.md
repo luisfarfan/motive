@@ -213,8 +213,8 @@ filas y el fundido entre escenas (capturar el fotograma anterior).
 Todas las imágenes del prototipo se generan con código en `art.js` (cintas,
 bokeh y una persona ilustrada y desenfocada como sustituto de una cámara).
 No hay fotografías, recursos de stock ni material de terceros. Los iconos son
-un juego propio de 16 px con trazo de 1,5 px. La marca reutiliza la "M" de
-`docs/assets/motive-banner.svg`. Todo se publica bajo la licencia del
+un juego propio de 16 px con trazo de 1,5 px. La marca (símbolo de tres escenas, logotipo y
+icono de app) vive en `brand/`; su guía está en `brand/README.md`. Todo se publica bajo la licencia del
 repositorio (GPL-3.0-or-later).
 
 ## 9. Decisiones que necesito que apruebes

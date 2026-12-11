@@ -25,10 +25,13 @@ subprocess.run(['codesign', '--force', '--sign', args.sign_identity, '--identifi
 shutil.copy2(ROOT / '.deps/OBS.app/Contents/MacOS/obs-ffmpeg-mux', app / 'MacOS/obs-ffmpeg-mux')
 if not (app / 'Frameworks').exists():
     (app / 'Frameworks').symlink_to(ROOT / '.deps/OBS.app/Contents/Frameworks', target_is_directory=True)
+# The app icon comes from brand/ (the brand's one owner).
+(app / 'Resources').mkdir(exist_ok=True)
+shutil.copy2(ROOT / 'brand/app-icon/AppIcon.icns', app / 'Resources/AppIcon.icns')
 with (app / 'Info.plist').open('wb') as f:
     plistlib.dump({
         'CFBundleIdentifier': 'local.motive.studio', 'CFBundleName': 'Motive',
-        'CFBundleDisplayName': 'Motive', 'CFBundleExecutable': 'motive',
+        'CFBundleDisplayName': 'Motive', 'CFBundleExecutable': 'motive', 'CFBundleIconFile': 'AppIcon',
         'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '0.1.0',
         'CFBundleVersion': '1', 'LSMinimumSystemVersion': '15.0',
         'NSHighResolutionCapable': True, 'LSAppNapIsDisabled': True,

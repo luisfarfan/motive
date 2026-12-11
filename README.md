@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/motive-banner.svg" alt="Motive — Your production. Your machine." width="100%" />
+  <img src="brand/social/github-social-preview.svg" alt="MOTIVE — Your production. Your machine." width="100%" />
 </p>
 
 <p align="center">

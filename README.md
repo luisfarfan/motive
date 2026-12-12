@@ -121,7 +121,7 @@ Each result belongs to one binary and one scenario, on one Mac (Apple M5 Pro). R
 | **H22** | Isolated browser overlays work in a laboratory | Not in the app |
 
 **Still blocked:** "personal stream ready", public streaming and distribution. Hourly physical audio and video drift is not
-proven, Spaces and browser capture are only partly verified, the last packets of an output are not always accounted for, and
+proven, Spaces has one verified round trip, capturing a browser is not verified, the last packets of an output are not always accounted for, and
 the app is not notarized.
 
 Failed runs stay on record beside the passes: [H21 acceptance](docs/h21-c8-verification.md) ·

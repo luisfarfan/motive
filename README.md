@@ -84,7 +84,7 @@ To give an agent the same controls, add MOTIVE to your MCP client with the absol
 }
 ```
 
-Agents cannot read a stream key, choose a file path or start a stream to an outside destination: each one needs you to
+Agents can never read a stream key or write to a path of their choice. A stream to an outside destination starts only after you
 confirm it in the app. The [operating guide](docs/guide.md#one-production-three-controls) lists every command and tool.
 
 ## Build it
@@ -115,7 +115,7 @@ Each result belongs to one binary and one scenario, on one Mac (Apple M5 Pro). R
 | Checkpoint | Result | Scope |
 | --- | --- | --- |
 | **C8.2**, Nov 20, 2026 | One hour of a windowed game with its app audio. MKV and RTMP decoded in full, with no unexplained freezes, output drops or clipping | Supports supervised private trials of that scenario |
-| **C7**, Nov 19, 2026 | Three one-hour sessions: 1080p60 gaming, 1080p30 podcast and talk. Six files decoded; worst A/V offset 67 ms, worst drift 14.258 ms per hour | A light game and a generated guest |
+| **C7**, Nov 19, 2026 | Three one-hour sessions: 1080p60 gaming, 1080p30 podcast and talk. Six files decoded; worst A/V offset 67 ms, worst drift 14.258 ms per hour | **Acceptance blocked.** A light game and a generated guest, local receivers. The first podcast attempt failed and is kept; the talk's RTMP packet count is inconclusive |
 | **C7 follow-up** | One private three-minute YouTube trial, with picture and tone confirmed remotely by its owner | One observation; the remote file was not decoded |
 | **H17 B10**, Nov 18, 2026 | **Beta not accepted.** A captured external window can freeze when focus changes | Blocks the beta |
 | **H22** | Isolated browser overlays work in a laboratory | Not in the app |

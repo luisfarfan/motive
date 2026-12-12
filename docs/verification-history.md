@@ -1,7 +1,7 @@
 # Verification history
 
 This is the detailed record that used to sit in the [README](../README.md), moved here on December 11, 2026
-with its wording unchanged. It keeps every result, defect and limit as it was written at each checkpoint. A result holds only
+with its wording unchanged, except where a link pointed to a file that is not published. It keeps every result, defect and limit as it was written at each checkpoint. A result holds only
 for the binary and the scenario it names; “historical” means a later checkpoint exists, not that a defect was closed.
 
 ## Checkpoints, newest first

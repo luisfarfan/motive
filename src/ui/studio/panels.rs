@@ -148,6 +148,7 @@ impl Studio {
                             },
                             cx,
                         ));
+                    content = content.child(self.filters_section(&l.source_id, cx));
                     let source = graph.sources.iter().find(|s| s.id == l.source_id).unwrap();
                     if source.overlay.is_none() && matches!(source.spec, SourceKind::Overlay { .. })
                     {

@@ -39,6 +39,7 @@ pub struct Studio {
     recordings: recordings::RecordingsUi,
     destinations_ui: destinations::DestinationsUi,
     deck_ui: show_control::DeckUi,
+    filters_ui: filters::FiltersUi,
     #[cfg(feature = "ui-profiler")]
     ui_profile: Option<profiling::Profile>,
 }
@@ -171,6 +172,7 @@ impl Studio {
             recordings: recordings::RecordingsUi::default(),
             destinations_ui,
             deck_ui: show_control::DeckUi::default(),
+            filters_ui: filters::FiltersUi::default(),
             #[cfg(feature = "ui-profiler")]
             ui_profile: profiling::Profile::new(window),
         }
@@ -235,6 +237,7 @@ impl Studio {
 mod audio;
 mod chrome;
 mod creative;
+mod filters;
 mod panels;
 mod scenes;
 mod sources;

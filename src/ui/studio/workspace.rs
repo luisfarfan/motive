@@ -9,6 +9,7 @@ impl Render for Studio {
         let p = Palette::new(self.dark);
         let status = self.production.status();
         self.sync_mixer_controls(&status, window, cx);
+        self.sync_filter_controls(window, cx);
         let bounds = window.viewport_size();
         let width = f32::from(bounds.width);
         let height = f32::from(bounds.height);

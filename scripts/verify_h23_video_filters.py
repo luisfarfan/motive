@@ -271,6 +271,7 @@ def main():
                         help='live: only the edits made while a recording runs')
     parser.add_argument('--binary', type=pathlib.Path, default=BINARY, help='owner executable inside target/debug')
     parser.add_argument('--rapid', type=int, default=20, help='quick add-and-remove rounds of crop and of scale while recording')
+    parser.add_argument('--pause', type=float, default=.1, help='seconds between the commands of a quick round')
     args = parser.parse_args()
     out = args.output.absolute()
     out.mkdir(parents=True, exist_ok=False)
@@ -283,7 +284,7 @@ def main():
     try:
         if args.only == 'all':
             run(owner, suite, out, report)
-        live_every_kind(owner, suite, out, report, args.rapid)
+        live_every_kind(owner, suite, out, report, args.rapid, args.pause)
         report['status'] = 'PASS' if suite.checks and all(c['status'] == 'PASS' for c in suite.checks) else 'FAIL'
     except Exception as error:   # keep the partial evidence and the reason
         report['error'] = repr(error)
@@ -679,7 +680,7 @@ def row_deviation(row, reference):
                if abs(row[i] - reference[i]) > 48 or abs(row[i + 1] - reference[i + 1]) > 48 or abs(row[i + 2] - reference[i + 2]) > 48)
 
 
-def live_every_kind(owner, suite, out, report, rounds=20):
+def live_every_kind(owner, suite, out, report, rounds=20, pause=.1):
     """Every kind added, disabled, enabled and removed while a real recording runs.
 
     The recording must go on after each command, end as one stream, and during
@@ -689,6 +690,8 @@ def live_every_kind(owner, suite, out, report, rounds=20):
     check, fps = suite.check, 30
     suite.clear('main')
     kinds = [k['kind'] for k in owner.call('video_filter_capabilities')['result']['kinds'] if k['available']]
+    live_commits = lambda: (owner.call('status', record=False)['state']['video_filters'].get('runtime') or {}).get('live_commits') or {}
+    counted = live_commits()
     path = pathlib.Path(owner.call('start_recording')['state']['output_path'])
     assert DATA in path.parents, f'recording outside this checkout: {path}'
     started, steps, marks = time.monotonic(), [], {}
@@ -732,6 +735,7 @@ def live_every_kind(owner, suite, out, report, rounds=20):
         step('sized', 'crop', 'set_video_filter_enabled', filter_id=crop, enabled=enabled)
         later('sized', 'crop', .5)
     scale = step('sized', 'scale', 'add_video_filter', kind='scale')
+    steady('crop_then_default_scale')   # a new scale fits the canvas until its settings arrive: a look of its own
     step('sized', 'scale', 'update_video_filter', filter_id=scale, settings={'kind': 'scale', **SIZED['scale']})
     steady('crop_then_scale')
     step('sized', 'crop', 'remove_video_filter', filter_id=crop)
@@ -745,9 +749,9 @@ def live_every_kind(owner, suite, out, report, rounds=20):
     for kind in ('crop', 'scale'):   # with their defaults neither changes the picture
         for _ in range(rounds):
             filter_id = step('rapid', kind, 'add_video_filter', kind=kind)
-            time.sleep(.1)
+            time.sleep(pause)
             step('rapid', kind, 'remove_video_filter', filter_id=filter_id)
-            time.sleep(.1)
+            time.sleep(pause)
     for _ in range(10):   # back to back
         pair = [step('rapid', kind, 'add_video_filter', kind=kind) for kind in ('crop', 'scale')]
         for kind, filter_id in zip(('crop', 'scale'), pair):
@@ -755,6 +759,8 @@ def live_every_kind(owner, suite, out, report, rounds=20):
     later('rapid', 'crop', .5)
 
     stopped = time.monotonic() - started
+    commits = {name: count - counted.get(name, 0) for name, count in live_commits().items()} | {
+        'expected': sum(1 for s in steps if s['op'] in ('add_video_filter', 'remove_video_filter', 'set_video_filter_enabled'))}
     owner.call('stop_output', allow_error=True)
     for _ in range(400):
         state = owner.call('status')['state']
@@ -774,6 +780,9 @@ def live_every_kind(owner, suite, out, report, rounds=20):
     check('crop and scale added and removed in quick succession while recording: the recording goes on',
           not [s for s in stopped_by if s['phase'] == 'rapid'] and len(rapid) == 4 * rounds + 40, commands=len(rapid),
           first_failure=next((s for s in stopped_by if s['phase'] == 'rapid'), None))
+
+    check('every change to what the chain draws was attached between two frames, none late',
+          commits.get('late') == 0 and commits.get('between_frames') == commits['expected'], **commits)
 
     assert path.is_file(), f'no recording produced: {state["output"]} {state["output_failure"]}'
     media = out / 'live-every-kind.mkv'
@@ -802,7 +811,7 @@ def live_every_kind(owner, suite, out, report, rounds=20):
                           check=True, capture_output=True).stdout
     assert len(rows) == frames * W * 3
     row = lambda n: rows[n * W * 3:(n + 1) * W * 3]
-    looks = {name: row(min(frames - 1, int(marks[name] * fps))) for name in ('plain', 'crop', 'crop_then_scale', 'scale')}
+    looks = {name: row(min(frames - 1, int(marks[name] * fps))) for name in marks}
     apart = {f'{a} / {b}': row_deviation(looks[a], looks[b]) for a in looks for b in looks if a < b}
     first = max(0, int(marks['plain'] * fps))
     worst, broken, seen = 0, [], {name: 0 for name in looks}

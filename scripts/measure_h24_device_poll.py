@@ -10,14 +10,14 @@ A debug build started with MOTIVE_DEVICE_POLL_TRACE reports every device poll
 its owner receives. The controlled test window is opened and closed during the
 run to see the polled list follow it.
 
---background lowers the owner started here to the background band with
-taskpolicy(8) once it answers. It stands in for what macOS does to an idle app
-whose window nobody can see (App Nap, a locked screen): the owner thread and
-the requests it sends to system services lose their priority, so they compete
-with the load instead of running ahead of it. --burner-band background starts
-the load in that same band, so the owner gets a share of the processors
-instead of none: busy processes at normal priority on every core leave a
-background process nothing at all, whatever it does.
+macOS lowers the app to the throttled band when the screen locks: every
+thread drops to priority 4 and so do the requests it sends to system services.
+The run records the owner's thread priorities so that shows.
+Two switches control it for the process started here and nothing else:
+--app-nap off passes `-NSAppSleepDisabled YES` on its command line (the Cocoa
+argument domain; no preference is written), and --background puts it in that
+band from the start with taskpolicy(8) instead of waiting for macOS to do it.
+--burner-band background starts the load in the same band.
 
 No capture, device, network or other Motive instance is used, and only the
 processes started here are stopped, by pid. Results stay in the ignored ./var
@@ -41,20 +41,23 @@ SOCKET = DATA / 'run/motive.sock'
 TRACE = 'MOTIVE_DEVICE_POLL '
 NO_REPLY = 30   # seconds a client waits; the control thread answers TIMEOUT after 5
 # Frames worth counting in a sample of the owner taken during a late reply.
-FRAMES = ['motive_devices', 'motive_devices_begin', 'motive_devices_finish', 'authorizationStatusForMediaType',
-          'TCCAccessPreflight', 'CGPreflightScreenCaptureAccess', 'CGWindowListCopyWindowInfo',
-          'obs_get_source_properties', 'xpc_connection_send_message_with_reply_sync']
+FRAMES = ['motive_devices', 'window_inventory', 'capture_applications', 'camera_devices', 'audio_inventory',
+          'capture_displays', 'authorizationStatusForMediaType', 'TCCAccessPreflight',
+          'CGPreflightScreenCaptureAccess', 'CGWindowListCopyWindowInfo', '_LSCopyApplicationInformation',
+          'AVCaptureDeviceDiscoverySession', 'obs_get_source_properties',
+          'xpc_connection_send_message_with_reply_sync', 'mach_msg2_trap', '__CFRunLoopServiceMachPort']
 
 
 class Owner:
-    def __init__(self, binary, out):
+    def __init__(self, binary, out, awake):
         assert binary.is_file(), f'Build first: {binary} is missing'
         assert not SOCKET.exists(), f'{SOCKET} exists: another owner uses this checkout'
         env = {k: v for k, v in os.environ.items() if not k.startswith('DYLD_')}
         env['MOTIVE_DEVICE_POLL_TRACE'] = '1'
         self.out, self.log_path = out, out / 'owner.log'
         self.log = self.log_path.open('x')
-        self.process = subprocess.Popen([str(binary)], cwd=ROOT, env=env, stdout=self.log, stderr=self.log)
+        arguments = ['-NSAppSleepDisabled', 'YES'] if awake else []
+        self.process = subprocess.Popen([str(binary)] + arguments, cwd=ROOT, env=env, stdout=self.log, stderr=self.log)
         self.pid, self.started, self.started_unix = self.process.pid, time.monotonic(), time.time()
         self.pending_since, self.samples, self.sample_limit = None, [], 0
         try:
@@ -200,6 +203,8 @@ def main():
     parser.add_argument('--samples', type=int, default=4, help='most samples taken in one run')
     parser.add_argument('--burner-band', choices=['default', 'background'], default='default',
                         help='priority band of the busy processes')
+    parser.add_argument('--app-nap', choices=['default', 'off'], default='default',
+                        help='off: this owner is not a candidate for App Nap')
     parser.add_argument('--background', action='store_true',
                         help='lower the owner to the background band (taskpolicy -b) once it answers')
     parser.add_argument('--max-status', type=float, help='exit 1 if any status round trip took longer than this')
@@ -214,7 +219,7 @@ def main():
               'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
               'commit': subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True).stdout.strip(),
               'cpu_count': os.cpu_count(), 'burners': args.burners, 'burner_band': args.burner_band,
-              'background': args.background,
+              'app_nap': args.app_nap, 'background': args.background,
               'seconds': args.seconds, 'interval': args.interval,
               'load_average': {'before': [round(v, 2) for v in os.getloadavg()]}}
     status, devices, window = [], [], {}
@@ -222,7 +227,7 @@ def main():
         band = ['/usr/sbin/taskpolicy', '-b'] if args.burner_band == 'background' else []
         burners = [subprocess.Popen(band + [sys.executable, '-c', 'while True: pass']) for _ in range(args.burners)]
         time.sleep(5)   # let the load settle before the owner starts
-        owner = Owner(binary, out)
+        owner = Owner(binary, out, args.app_nap == 'off')
         report['ready_s'] = owner.ready_s
         report['other_motive_processes'] = {'start': neighbours(owner.pid)}
         report['thread_priority'] = {'ready': priorities(owner.pid)}
@@ -234,7 +239,7 @@ def main():
         watcher.start()
         loads, end = [], owner.started + owner.ready_s + args.seconds
         steps = [(1 / 3, 'open', True), (2 / 3, 'close', False)]
-        next_devices = time.monotonic() + 10
+        next_devices, next_priority, observed = time.monotonic() + 10, time.monotonic(), []
         with (out / 'status.jsonl').open('x') as log:
             while time.monotonic() < end:
                 reply, seconds = owner.once({'op': 'status'})
@@ -247,6 +252,11 @@ def main():
                     report['abandoned'] = 'the owner stopped answering'
                     break
                 loads.append(os.getloadavg()[0])
+                if time.monotonic() >= next_priority:
+                    seen = priorities(owner.pid)
+                    if seen:
+                        observed.append((round(time.monotonic() - owner.started, 1), seen['main'], seen['highest']))
+                    next_priority = time.monotonic() + 5
                 progress = 1 - (end - time.monotonic()) / args.seconds
                 if steps and progress >= steps[0][0]:
                     _, name, wanted = steps.pop(0)
@@ -264,6 +274,9 @@ def main():
                     next_devices = time.monotonic() + 10
                 time.sleep(args.interval)
         report['thread_priority']['end'] = priorities(owner.pid)
+        # Priority 4 on every thread is the throttled band.
+        report['thread_priority']['first_all_throttled_s'] = next((at for at, _, highest in observed if highest <= 4), None)
+        report['thread_priority']['main_thread'] = [[at, main] for at, main, _ in observed]
         report['other_motive_processes']['end'] = neighbours(owner.pid)
         report['seconds_measured'] = round(time.monotonic() - owner.started - owner.ready_s, 1)
         report['load_average'].update({'during_1m_min': round(min(loads), 2), 'during_1m_max': round(max(loads), 2),

@@ -283,11 +283,7 @@ mod tests {
             local(2001, Transport::Rtmp, 3840),
         ];
         for (capacity, level, code) in [
-            (
-                None,
-                UploadLevel::Unknown,
-                Some("UPLOAD_CAPACITY_UNKNOWN"),
-            ),
+            (None, UploadLevel::Unknown, Some("UPLOAD_CAPACITY_UNKNOWN")),
             (Some(20000), UploadLevel::Enough, None),
             (Some(12000), UploadLevel::Tight, Some("UPLOAD_HEADROOM_LOW")),
             (

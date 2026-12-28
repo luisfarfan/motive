@@ -112,7 +112,10 @@ fn changing_the_selection_never_moves_or_drops_a_running_destination() {
         .unwrap();
     assert_eq!(cleared, [0, 2]);
     let running = &state.members[2];
-    assert_eq!((running.key().as_str(), running.slot), ("local:rtmp:2002", 1));
+    assert_eq!(
+        (running.key().as_str(), running.slot),
+        ("local:rtmp:2002", 1)
+    );
     assert_eq!(running.runtime.attempt_id, Some(1));
     let slots: BTreeSet<_> = state.members.iter().map(|m| m.slot).collect();
     assert_eq!(slots.len(), 3);
@@ -121,10 +124,7 @@ fn changing_the_selection_never_moves_or_drops_a_running_destination() {
     let mut other_profile = local(2002);
     other_profile.profile_id = Some("low".into());
     for next in [vec![], vec![local(2004)], vec![other_profile]] {
-        assert_eq!(
-            code_of(&state.select(next).unwrap_err()),
-            "OUTPUT_BUSY"
-        );
+        assert_eq!(code_of(&state.select(next).unwrap_err()), "OUTPUT_BUSY");
         let after: Vec<_> = state.members.iter().map(Member::key).collect();
         assert_eq!(before, after);
     }
@@ -208,4 +208,13 @@ fn only_the_declared_upload_speed_is_persisted_and_bad_files_are_reported() {
         assert_eq!(state.settings_error, Some("MULTISTREAM_SETTINGS_INVALID"));
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_command_never_starts_a_group_with_anything_outside() {
+    assert!(loopback_only([false, false].into_iter()).is_ok());
+    for group in [vec![true], vec![false, true]] {
+        let error = loopback_only(group.into_iter()).unwrap_err();
+        assert_eq!(code_of(&error), "LOCAL_STREAM_APPROVAL_REQUIRED");
+    }
 }

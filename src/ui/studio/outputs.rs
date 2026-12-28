@@ -83,13 +83,17 @@ impl Studio {
                 };
                 Some(format!("{name}: {encoder}"))
             })
-            .chain(match multistream::count(status, |d| d["native_busy"] == true) {
-                0 => None,
-                total => Some(format!(
-                    "{total} destinos: {} encoder(s)",
-                    status["outputs"]["multistream"]["video_encoders_running"]
-                )),
-            })
+            .chain(
+                match multistream::count(status, |d| d["native_busy"] == true) {
+                    0 => None,
+                    total => {
+                        let encoders = &status["outputs"]["multistream"]["video_encoders_running"];
+                        let noun = if total == 1 { "destino" } else { "destinos" };
+                        let encoder = if encoders == 1 { "encoder" } else { "encoders" };
+                        Some(format!("{total} {noun}: {encoders} {encoder}"))
+                    }
+                },
+            )
             .collect();
         if entries.is_empty() {
             "Salidas detenidas".into()
@@ -452,8 +456,10 @@ impl Studio {
                 .icon(IconName::Square)
                 .disabled(status["output_lifecycle"]["native_busy"] != true || status["output_lifecycle"]["shutdown_pending"] == true)
                 .on_click(cx.listener(|v, _, w, cx| v.confirm_command(Command::CancelAllOutputs, w, cx))))
+            // Only the debug capture hook puts this card on top.
+            .when(self.multistream_first, |body| body.child(self.multistream_card(&status, cx)))
             .children(OutputTarget::ALL.map(|target| self.output_card(&status, target, cx)))
-            .child(self.multistream_card(&status, cx))
+            .when(!self.multistream_first, |body| body.child(self.multistream_card(&status, cx)))
             .child(self.replay_card(&status, cx))
             .child(label("Comprobar valida la configuración sin abrir la conexión. Cada salida se detiene y recupera por separado.", p.muted))
             .child(self.destinations_action(cx))

@@ -204,6 +204,13 @@ pub fn capabilities() -> Value {
         "upload_kbps":{"min":UPLOAD_KBPS.start(),"max":UPLOAD_KBPS.end()},"plan":plan::capabilities(),
         "automatic_reconnect":false,"outside_start":"local_confirmation_required","exclusive_with":["streaming"]})
 }
+fn loopback_only(mut outside: impl Iterator<Item = bool>) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !outside.any(|outside| outside),
+        "LOCAL_STREAM_APPROVAL_REQUIRED: confirma el inicio en la app"
+    );
+    Ok(())
+}
 /// Only the code: a plugin message may carry something private.
 fn code_of(error: &anyhow::Error) -> String {
     command_error(anyhow::anyhow!("{error}"))["error"]["code"]
@@ -333,17 +340,22 @@ impl Production {
         let members = self.authorize_group_start(request, &pending)?;
         self.launch_multistream(members)
     }
+    /// The only start a command can reach. It never launches anything that
+    /// leaves this Mac, whatever changed since the command arrived.
     fn start_multistream_loopback(&mut self) -> anyhow::Result<()> {
-        let outside = self.multistream.members.iter().any(|m| {
-            !m.runtime.native_busy
-                && matches!(m.selection.destination, DestinationRef::Approved { .. })
-        });
-        // Before any check: an agent learns nothing about Keychain from here.
-        anyhow::ensure!(
-            !outside,
-            "LOCAL_STREAM_APPROVAL_REQUIRED: confirma el inicio en la app"
-        );
+        // Poll first: a destination that just finished stopping counts as one
+        // that would start. Decided before any check, so an agent learns
+        // nothing about Keychain from here.
+        self.poll_multistream();
+        loopback_only(
+            self.multistream
+                .members
+                .iter()
+                .filter(|m| !m.runtime.native_busy)
+                .map(|m| matches!(m.selection.destination, DestinationRef::Approved { .. })),
+        )?;
         let pending = self.multistream_pending()?;
+        loopback_only(pending.iter().map(GroupMember::outside))?;
         self.launch_multistream(pending)
     }
     /// Destinations are independent from the first moment: one that cannot start
@@ -544,11 +556,7 @@ impl Production {
             "destinations":destinations,"confirmation_required":outside,"network_tested":false,
             "plan":self.multistream_plan()})
     }
-    pub(super) fn apply_multistream(
-        &mut self,
-        command: MultistreamCommand,
-        origin: &str,
-    ) -> Value {
+    pub(super) fn apply_multistream(&mut self, command: MultistreamCommand, origin: &str) -> Value {
         match command {
             MultistreamCommand::Multistream => {
                 return json!({"ok":true,"pid":std::process::id(),"revision":self.revision,

@@ -43,6 +43,7 @@ pub struct Studio {
     studio_view: studio_mode::StudioView,
     filters_ui: filters::FiltersUi,
     multistream_inspected: bool,
+    multistream_first: bool,
     #[cfg(feature = "ui-profiler")]
     ui_profile: Option<profiling::Profile>,
 }
@@ -182,6 +183,7 @@ impl Studio {
             studio_view: studio_mode::StudioView::default(),
             filters_ui: filters::FiltersUi::default(),
             multistream_inspected: false,
+            multistream_first: false,
             #[cfg(feature = "ui-profiler")]
             ui_profile: profiling::Profile::new(window),
         }

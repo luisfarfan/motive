@@ -149,8 +149,16 @@ fn sheet(members: &[GroupMember], plan: &Value) -> String {
     );
     format!(
         "{list}\n\n{}{warnings}\n\nConfirmar inicia la emisión hacia todos los destinos de esta lista. Cada uno se detiene por separado y Motive no reconecta solo.{} La autorización caduca si el estado cambia o pasan 60 segundos.",
-        describe_plan(plan, plan["video_encoders"].as_array().into_iter().flatten()
-            .filter_map(|v| v["destinations"].as_array()).map(Vec::len).sum()),
+        describe_plan(
+            plan,
+            plan["video_encoders"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v["destinations"].as_array())
+                .map(Vec::len)
+                .sum()
+        ),
         if srt {
             " SRT cifra los medios, pero no verifica un certificado del receptor."
         } else {
@@ -176,15 +184,21 @@ impl Studio {
                 Some((DestinationRef::Approved { id }, name))
             })
             .collect();
+        let local = |transport: Transport, port: u16| {
+            format!("Prueba en este Mac · {} :{port}", transport.label())
+        };
         choices.extend(LOCAL.map(|(transport, port)| {
             (
                 DestinationRef::Local { transport, port },
-                format!("Prueba en este Mac · {} :{port}", transport.label()),
+                local(transport, port),
             )
         }));
         for selection in self.production.multistream_selection() {
             if !choices.iter().any(|(d, _)| *d == selection.destination) {
-                let name = selection.destination.key();
+                let name = match &selection.destination {
+                    DestinationRef::Local { transport, port } => local(*transport, *port),
+                    DestinationRef::Approved { id } => id.clone(),
+                };
                 choices.push((selection.destination, name));
             }
         }
@@ -295,9 +309,11 @@ impl Studio {
         });
         cx.notify();
     }
-    /// Debug builds only: `MOTIVE_UI_MULTISTREAM` opens the outputs panel on the
-    /// first frame, or the confirmation sheet with `sheet`, for captures without
-    /// synthetic input. The value is a JSON selection for the typed command.
+    /// Debug builds only, for captures without synthetic input. The value of
+    /// `MOTIVE_UI_MULTISTREAM` is a JSON selection for the typed command, and
+    /// opens the outputs panel; `sheet:` before it opens the confirmation sheet
+    /// and `live:` starts it. A covered window paints only its first frames, so
+    /// everything is ready before the first one.
     pub(super) fn inspect_multistream_on_launch(
         &mut self,
         window: &mut Window,
@@ -309,26 +325,33 @@ impl Studio {
         let Ok(wanted) = std::env::var("MOTIVE_UI_MULTISTREAM") else {
             return;
         };
-        let (sheet, selection) = match wanted.strip_prefix("sheet:") {
-            Some(rest) => (true, rest.to_owned()),
-            None => (false, wanted),
+        let (mode, selection) = match wanted.split_once(":[") {
+            Some((mode, rest)) => (mode.to_owned(), format!("[{rest}")),
+            None => (String::new(), wanted),
         };
         self.panel = Some(Panel::Output);
+        self.multistream_first = true;
         self.prepare_forms(window, cx);
         if let Ok(destinations) = serde_json::from_str::<Vec<Selection>>(&selection) {
             self.select_multistream(destinations, cx);
         }
-        if sheet {
-            let weak = cx.entity().downgrade();
-            window
-                .spawn(cx, async move |cx| {
-                    // Sources need a moment before any start can be prepared.
-                    cx.background_executor().timer(Duration::from_secs(4)).await;
-                    let _ = weak.update_in(cx, |view, window, cx| {
-                        view.request_multistream_start(window, cx);
-                    });
-                })
-                .detach();
+        // Sources need a moment before any start can be prepared.
+        for _ in 0..80 {
+            if mode.is_empty() || self.production.prepare_multistream_start_local().is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        match mode.as_str() {
+            "sheet" => self.request_multistream_start(window, cx),
+            "live" => {
+                self.command(Command::Multistream(Multi::StartMultistream), "UI", cx);
+                for _ in 0..50 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    self.production.poll_health();
+                }
+            }
+            _ => {}
         }
     }
     fn multistream_row(
@@ -348,12 +371,7 @@ impl Studio {
             .flatten()
             .find(|d| d["key"] == key.as_str());
         let busy = state.is_some_and(|d| d["native_busy"] == true);
-        let id = |prefix: &'static str| {
-            (
-                ElementId::from(prefix),
-                SharedString::from(key.clone()),
-            )
-        };
+        let id = |prefix: &'static str| (ElementId::from(prefix), SharedString::from(key.clone()));
         let toggled = destination.clone();
         let mut entry = col().gap(px(2.)).child(
             Checkbox::new(id("multistream-choice"))
@@ -435,10 +453,7 @@ impl Studio {
         } else if running > 0 {
             (format!("{live} de {running} en vivo"), p.live)
         } else if selected == 0 {
-            (
-                format!("Elige hasta {MAX_DESTINATIONS} destinos"),
-                p.muted,
-            )
+            (format!("Elige hasta {MAX_DESTINATIONS} destinos"), p.muted)
         } else {
             (format!("{selected} elegidos · detenidos"), p.muted)
         };
@@ -538,7 +553,10 @@ impl Studio {
         let speeds = UPLOAD_MBPS.map(|mbps| {
             let kbps = mbps * 1000;
             self.action(
-                (ElementId::from("multistream-upload"), SharedString::from(mbps.to_string())),
+                (
+                    ElementId::from("multistream-upload"),
+                    SharedString::from(mbps.to_string()),
+                ),
                 format!("{mbps}"),
                 Command::Multistream(Multi::ConfigureMultistreamUpload {
                     // Pressing the current one forgets it.
@@ -576,9 +594,11 @@ mod tests {
         let approved = |id: &str, protocol: &str, bitrate_kbps| GroupMember {
             key: id.into(),
             target: GroupTarget::Approved(
-                serde_json::from_value(json!({"id":id,"name":format!("Canal {id}"),"protocol":protocol,
+                serde_json::from_value(
+                    json!({"id":id,"name":format!("Canal {id}"),"protocol":protocol,
                     "host":format!("{id}.example.com"),"port":443,"application":"/live",
-                    "credential_ref":"kc_12345678-1234-1234-1234-123456789abc"}))
+                    "credential_ref":"kc_12345678-1234-1234-1234-123456789abc"}),
+                )
                 .unwrap(),
             ),
             profile: OutputProfile {
@@ -618,7 +638,10 @@ mod tests {
         ] {
             assert!(text.contains(wanted), "{wanted}\n{text}");
         }
-        assert!(!text.contains("kc_"), "no credential reference in the sheet");
+        assert!(
+            !text.contains("kc_"),
+            "no credential reference in the sheet"
+        );
     }
     #[test]
     fn a_row_says_what_was_measured_and_nothing_more() {

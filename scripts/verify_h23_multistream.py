@@ -9,7 +9,7 @@ server, key or approved destination is involved. Media stays in the ignored
 output directory.
 
   verify_h23_multistream.py --output var/evidence/X soak [--seconds 180]
-  verify_h23_multistream.py --output var/evidence/X kill separate cpu protocol
+  verify_h23_multistream.py --output var/evidence/X kill separate handover protocol cpu close   (close must be last)
 """
 import argparse
 import json
@@ -77,11 +77,17 @@ def encoder_services():
 
 
 class Run:
-    def __init__(self, out):
+    def __init__(self, out, tone=True):
         self.out, self.owner = out, Owner(out)
         self.call = self.owner.call
-        self.call('select_audio', id='tone')
-        self.wait(lambda s: not s['issues'], 30)
+        if not tone:   # already transmitting when it answers
+            return
+        try:
+            self.call('select_audio', id='tone')
+            self.wait(lambda s: not s['issues'], 30)
+        except BaseException:
+            self.owner.stop()   # nobody else would hold its pid
+            raise
 
     def state(self):
         return self.call('status', record=False)['state']
@@ -129,7 +135,7 @@ class Run:
 
 
 def media(path, audio, sent=None):
-    result = decode(path, 'h264', audio)
+    result = {'path': str(path), **decode(path, 'h264', audio)}
     if sent:
         result.update(frames_sent=sent['stats']['output_frames'], frames_dropped=sent['stats']['output_dropped_frames'],
                       reported_ms=sent['active_duration_ms'],
@@ -138,6 +144,64 @@ def media(path, audio, sent=None):
 
 
 AUDIO = {'rtmp': 'aac', 'srt': 'aac', 'whip': 'opus'}
+# Frames that may be missing at the very end. OBS 33.0.1 closes SRT without
+# draining its queue, also with one stream (docs/h23-formats.md): up to 0.4 s.
+TAIL = {'srt': 12}
+
+
+def decode_without_clock(path):
+    errors = ''
+    for stream, form, clock in (('0:v', 'rawvideo', ['-vf', f'settb=1/{FPS},setpts=N', '-enc_time_base', f'1:{FPS}']), ('0:a', 's16le', ['-af', 'asetpts=N'])):
+        done = subprocess.run(['ffmpeg', '-nostdin', '-y', '-v', 'warning', '-i', str(path), '-map', stream, *clock,
+                               '-fps_mode', 'passthrough', '-f', form, '/dev/null'], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        errors += done.stderr
+    return errors.strip()
+
+
+def pictures(path):
+    """One hash per decoded frame."""
+    listing = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-i', str(path), '-map', '0:v', '-fps_mode', 'passthrough',
+                              '-f', 'framemd5', '-'], capture_output=True, text=True, check=True).stdout
+    return [line.split(',')[-1].strip() for line in listing.splitlines() if not line.startswith('#')]
+
+
+def same_pictures(a, b):
+    """Frames two receivers have in common, which must be one identical run.
+    They join and leave at different moments, so only the ends may differ."""
+    first = {h: i for i, h in reversed(list(enumerate(a)))}
+    start = next((i, first[h]) for i, h in enumerate(b) if h in first)
+    b, a = b[start[0]:], a[start[1]:]
+    common = min(len(a), len(b))
+    assert a[:common] == b[:common], 'Two destinations of one encoder received different pictures'
+    return {'identical_frames': common, 'distinct': len(set(a[:common])), 'skipped_at_start': list(start)}
+
+
+def judge(name, m, receiver_=None):
+    """Same frames as sent, apart from the end, and no hole anywhere."""
+    if isinstance(receiver_, WhipReceiver):
+        # The file goes through ffmpeg's RTP depacketizer; the frames that
+        # arrived are counted before it, on the decrypted RTP itself.
+        m['rtp_frames_received'] = receiver_.video_frames
+        m['rtp_largest_gap_ms'] = receiver_.largest_gap_ms()
+        m['frame_difference'] = receiver_.video_frames - m['frames_sent']
+        steps = lambda times: sorted({(b - a) % 2**32 for a, b in zip(times, times[1:])})
+        m['rtp_audio_steps'], m['rtp_video_steps'] = steps(receiver_.audio_times), steps(receiver_.video_times)
+        # ffmpeg's relay stamps the file with arrival jitter, and `-f null` then
+        # complains about its own rounding. Timing is judged on the RTP that
+        # arrived; here every stream is decoded with a clock made of frame and
+        # sample numbers, so only a real decoding problem can print anything.
+        m['relay_timestamp_notes'] = m['decode_errors'].count('non monotonically increasing dts to muxer')
+        assert m['rtp_audio_steps'] == [960], m   # 20 ms Opus packets, none lost or repeated
+        assert all(0 < step < 2.5 * 90000 / FPS for step in m['rtp_video_steps']), m
+        m['decode_errors'] = ''
+    m['decode_errors'] += decode_without_clock(m['path'])
+    gap = m.get('rtp_largest_gap_ms', m['largest_gap_ms'])
+    print(name, json.dumps(m), flush=True)
+    assert not m['decode_errors'], (name, m)
+    assert -TAIL.get(name, 3) <= m['frame_difference'] <= 3, (name, m)
+    assert gap < 2.5 * 1000 / FPS, (name, 'a hole in the middle', m)
+    return m
 
 
 def soak(run, seconds):
@@ -173,8 +237,12 @@ def soak(run, seconds):
                                           'sent_kbps_median': statistics.median(rates)}
     result['recording'] = media(recording, 'aac', slot)
     result['stats_total_frames_skipped'] = run.state()['stats'].get('skipped_frames')
-    for name, m in [*result['streams'].items(), ('recording', result['recording'])]:
-        assert not m['decode_errors'] and abs(m['frame_difference']) <= 3, (name, m)
+    for r in receivers:
+        judge(r.transport, result['streams'][r.transport], r)
+    judge('recording', result['recording'])
+    hashes = {r.transport: pictures(r.path) for r in receivers}
+    result['same_pictures_as_rtmp'] = {k: same_pictures(hashes['rtmp'], hashes[k]) for k in ('srt', 'whip')}
+    assert all(v['identical_frames'] > .98 * FPS * seconds for v in result['same_pictures_as_rtmp'].values()), result
     counts = [m['video_frames'] for m in result['streams'].values()]
     result['spread_between_streams'] = max(counts) - min(counts)
     return result
@@ -226,8 +294,52 @@ def kill(run, _):
         assert r.close()
         result['intact'][r.transport] = media(r.path, AUDIO[r.transport], final[key(r)])
     result['intact']['recording'] = media(recording, 'aac', slot)
-    for name, m in [*result['intact'].items(), ('rejoined', result['rejoined'])]:
-        assert not m['decode_errors'] and abs(m['frame_difference']) <= 3, (name, m)
+    for r in others:
+        judge(r.transport, result['intact'][r.transport], r)
+    judge('recording', result['intact']['recording'])
+    judge('rejoined', result['rejoined'])
+    return result
+
+
+def handover(run, _):
+    """The only live destination leaves while another still connects. Without a
+    keeper, libobs would shut the shared encoder and the second get nothing."""
+    first, second = receiver('rtmp', run.out / 'handover-rtmp'), receiver('whip', run.out / 'handover-whip')
+    run.select([first, second])
+    run.call('start_multistream')
+    deadline = time.monotonic() + 15
+    while (now := run.multi()['by_key'])[key(first)]['phase'] != 'active':
+        assert time.monotonic() < deadline, now
+        time.sleep(.02)
+    run.call('stop_multistream_destination', destination=key(first))
+    phase = now[key(second)]['phase']
+    assert phase == 'connecting', f'The second destination was already {phase}: nothing was exercised'
+    run.wait(lambda s: any(d['key'] == key(second) and d['phase'] == 'active' for d in s['outputs']['multistream']['destinations']), 20)
+    time.sleep(6)
+    run.call('stop_multistream')
+    run.idle()
+    final = run.multi()['by_key'][key(second)]
+    first.close()
+    assert second.close()
+    return {'second_when_first_left': phase, 'whip': judge('whip', media(second.path, 'opus', final), second)}
+
+
+def close(run, _):
+    """Closing the app while two destinations are live ends both cleanly."""
+    receivers = [receiver('rtmp', run.out / 'close-rtmp'), receiver('srt', run.out / 'close-srt')]
+    run.select(receivers)
+    run.call('start_multistream')
+    run.all_active(2)
+    time.sleep(6)
+    begin = time.monotonic()
+    run.call('request_shutdown')
+    code = run.owner.process.wait(timeout=30)
+    result = {'exit_code': code, 'seconds_to_close': round(time.monotonic() - begin, 2), 'streams': {}}
+    assert code == 0, result
+    for r in receivers:
+        assert r.close()
+        m = result['streams'][r.transport] = media(r.path, 'aac')
+        assert not m['decode_errors'] and m['largest_gap_ms'] < 80 and m['video_seconds'] > 4, m
     return result
 
 
@@ -250,7 +362,7 @@ def separate(run, _):
         assert r.close()
         m = media(r.path, 'aac', final[key(r)])
         m['media_kbps'] = round(m['bytes'] * 8 / m['video_seconds'] / 1000)
-        assert not m['decode_errors'] and abs(m['frame_difference']) <= 3, m
+        judge(name, m)
         result['streams'][name] = m
     assert result['streams']['low']['media_kbps'] < .7 * result['streams']['a']['media_kbps'], result
     return result
@@ -294,48 +406,65 @@ def protocol(run, _):
 
 def cpu_cost(run, seconds):
     """CPU of this app and of the system encoder with 0..3 destinations."""
-    seconds = min(seconds, 20)
-    low = [run.profile('h23-cpu-b', bitrate=2000), run.profile('h23-cpu-c', bitrate=1500)]
-    soft = [run.profile('h23-soft-a', 'x264', 2500), run.profile('h23-soft-b', 'x264', 2000), run.profile('h23-soft-c', 'x264', 1500)]
-    cases = [('none', []), ('shared-1', [None]), ('shared-2', [None] * 2), ('shared-3', [None] * 3),
-             ('separate-2', [None, low[0]]), ('separate-3', [None, *low]),
-             ('x264-shared-3', [soft[0]] * 3), ('x264-separate-3', soft)]
-    result = {'seconds_per_case': seconds, 'video': {k: run.state()['video'][k] for k in ('width', 'height', 'fps')}, 'cases': {}}
-    for round_index in range(2):   # twice, in opposite order, to expose drift
-        for name, profiles in cases if round_index == 0 else cases[::-1]:
+    seconds = min(seconds, 8)
+    run.call('configure_video', video={'version': 1, 'resolution': 'full_hd1080', 'fps': 30, 'coordinate_space': 'design960'})
+    run.call('reconnect_sources', allow_error=True)
+    run.wait(lambda s: s['video']['height'] == 1080 and not s['issues'] and not s['recovery_required'], 30)
+    a, b, c = (run.profile(f'h23-cpu-{n}', bitrate=rate) for n, rate in (('a', 6000), ('b', 4500), ('c', 3000)))
+    soft, soft_low = run.profile('h23-soft-a', 'x264', 6000), run.profile('h23-soft-b', 'x264', 4500)
+    cases = [('shared-1', [a]), ('shared-2', [a] * 2), ('shared-3', [a] * 3),
+             ('separate-2', [a, b]), ('separate-3', [a, b, c]),
+             ('x264-1', [soft]), ('x264-shared-3', [soft] * 3), ('x264-separate-2', [soft, soft_low])]
+    result = {'seconds_per_case': seconds, 'video': {k: run.state()['video'][k] for k in ('width', 'height', 'fps')},
+              'method': 'points of one core over the mean of the idle measurements just before and after', 'cases': {}}
+
+    def measure():
+        services = encoder_services()
+        before, service_before, start = cpu(run.owner.pid), {p: cpu(p) for p in services}, time.monotonic()
+        time.sleep(seconds)
+        elapsed = time.monotonic() - start
+        own = 100 * (cpu(run.owner.pid) - before) / elapsed
+        alive = set(encoder_services())   # an idle service may exit meanwhile
+        return own, 100 * sum(cpu(p) - v for p, v in service_before.items() if p in alive) / elapsed
+
+    for round_index in range(3):
+        idle = measure()
+        for name, profiles in cases if round_index % 2 == 0 else cases[::-1]:
             receivers = [receiver('rtmp', run.out / f'cpu-{name}-{round_index}-{i}') for i in range(len(profiles))]
-            encoders = 0
-            if receivers:
-                run.select(receivers, profiles)
-                run.call('start_multistream')
-                encoders = run.all_active(len(receivers))['video_encoders_running']
+            run.select(receivers, profiles)
+            run.call('start_multistream')
+            encoders = run.all_active(len(receivers))['video_encoders_running']
+            assert encoders == len(set(profiles)), encoders
             time.sleep(2)
-            services = encoder_services()
-            before, service_before, start = cpu(run.owner.pid), {p: cpu(p) for p in services}, time.monotonic()
-            time.sleep(seconds)
-            elapsed = time.monotonic() - start
-            own = 100 * (cpu(run.owner.pid) - before) / elapsed
-            system = 100 * sum(cpu(p) - service_before[p] for p in services) / elapsed
-            if receivers:
-                run.call('stop_multistream')
-                run.idle()
-                assert all([r.close() for r in receivers])
-                for r in receivers:
-                    r.path.unlink()
-            case = result['cases'].setdefault(name, {'video_encoders': encoders, 'app_percent': [], 'encoder_service_percent': []})
-            case['app_percent'].append(round(own, 1))
-            case['encoder_service_percent'].append(round(system, 1))
+            live = measure()
+            run.call('stop_multistream')
+            run.idle()
+            assert all([r.close() for r in receivers])
+            for r in receivers:
+                r.path.unlink()
+            time.sleep(1)
+            after = measure()
+            case = result['cases'].setdefault(name, {'video_encoders': encoders, 'app_extra': [], 'encoder_service_extra': [],
+                                                     'idle_before_after': [], 'usable': []})
+            case['app_extra'].append(round(live[0] - (idle[0] + after[0]) / 2, 1))
+            case['encoder_service_extra'].append(round(live[1] - (idle[1] + after[1]) / 2, 1))
+            case['idle_before_after'].append([round(idle[0], 1), round(after[0], 1)])
+            case['usable'].append(abs(idle[0] - after[0]) <= 5)   # the background moved: do not use it
+            idle = after
             print(name, case, flush=True)
+    for case in result['cases'].values():
+        good = [v for v, ok in zip(case['app_extra'], case['usable']) if ok]
+        case['app_extra_median'] = round(statistics.median(good), 1) if good else None
     return result
 
 
-GROUPS = {'soak': soak, 'kill': kill, 'separate': separate, 'cpu': cpu_cost, 'protocol': protocol}
+GROUPS = {'soak': soak, 'kill': kill, 'handover': handover, 'separate': separate, 'cpu': cpu_cost, 'protocol': protocol, 'close': close}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--output', required=True, type=pathlib.Path)
-    parser.add_argument('--seconds', type=int, default=180, help='length of the soak; at most 20 per CPU case')
+    parser.add_argument('--seconds', type=int, default=180, help='length of the soak; at most 8 per CPU case')
     parser.add_argument('groups', nargs='+', choices=GROUPS)
     args = parser.parse_args()
     out = args.output.absolute()

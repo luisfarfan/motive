@@ -611,6 +611,10 @@ impl Production {
         let outputs = self.output_snapshot();
         outputs.get(target).can_start()?;
         anyhow::ensure!(
+            target != OutputTarget::Streaming || !self.multistream_busy(),
+            "OUTPUT_BUSY: hay una transmisión simultánea en curso"
+        );
+        anyhow::ensure!(
             !(outputs.streaming.native_busy
                 && outputs.streaming.kind == Some(output::OutputKind::LocalStream)),
             "OUTPUT_BUSY"
@@ -628,10 +632,6 @@ impl Production {
             );
         }
         if target == OutputTarget::Streaming {
-            anyhow::ensure!(
-                !self.multistream_busy(),
-                "OUTPUT_BUSY: hay una transmisión simultánea en curso"
-            );
             if self.external_destination_selected() {
                 self.check_selected_destination()?;
             } else {

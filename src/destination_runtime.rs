@@ -315,18 +315,14 @@ impl Production {
             .collect();
         let owner = self.owner_revision();
         let now = self.destinations.now();
-        self.destinations.registry.authorize_group_start(
-            request,
-            owner,
-            current,
-            now,
-            |spec| {
+        self.destinations
+            .registry
+            .authorize_group_start(request, owner, current, now, |spec| {
                 checks
                     .iter()
                     .find(|(id, _)| *id == spec.id)
                     .map_or(CredentialCheck::Missing, |(_, check)| *check)
-            },
-        )
+            })
     }
     fn destination_credential_check(&self, destination: &DestinationSpec) -> CredentialCheck {
         let Some(reference) = &destination.credential_ref else {

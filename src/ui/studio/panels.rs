@@ -17,7 +17,7 @@ impl Studio {
             "scenes" => "Escenas y transiciones",
             "creative" => "Biblioteca creativa",
             "recordings" => "Grabaciones",
-            "destinations" => "Destinos RTMPS",
+            "destinations" => "Destinos",
             "live-deck" => "Live Deck",
             _ => "Estudio",
         };

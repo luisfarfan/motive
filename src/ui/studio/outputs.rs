@@ -1,6 +1,6 @@
 //! Presentation of the shared output registry. No UI lifecycle or media clock.
 use super::*;
-use crate::core::output::OutputTarget;
+use crate::core::{formats::Container, output::OutputTarget};
 
 fn duration(slot: &Value) -> String {
     let seconds = slot["active_duration_ms"].as_u64().unwrap_or(0) / 1000;
@@ -23,6 +23,7 @@ fn caption(slot: &Value) -> &'static str {
         Some("idle") => "Detenida",
         Some("starting") => "Iniciando",
         Some("connecting") => "Conectando",
+        Some("active") if slot["paused"] == true => "En pausa: el archivo sigue abierto",
         Some("active") => "Activa",
         Some("stopping") => "Finalizando",
         Some("error") => "Requiere recuperación",
@@ -40,6 +41,23 @@ impl Studio {
         }))
     }
 
+    /// Protocol of the running attempt, or the one the next start would use.
+    fn stream_label(&self, slot: &Value) -> &'static str {
+        if slot["kind"] == "local_stream" && slot["native_busy"] == true {
+            return "UDP";
+        }
+        self.production
+            .stream_transport()
+            .map_or("RTMP", |transport| transport.label())
+    }
+    fn recording_label(status: &Value) -> &'static str {
+        serde_json::from_value::<Container>(
+            status["output_configuration"]["recording"]["container"].clone(),
+        )
+        .unwrap_or_default()
+        .label()
+    }
+
     pub(super) fn output_encoder_summary(&self, status: &Value) -> String {
         let entries: Vec<_> = OutputTarget::ALL
             .into_iter()
@@ -50,10 +68,8 @@ impl Studio {
                 }
                 let name = if target == OutputTarget::Recording {
                     "REC"
-                } else if slot["kind"] == "local_stream" {
-                    "UDP"
                 } else {
-                    "RTMP"
+                    self.stream_label(slot)
                 };
                 let encoder = slot["encoding"]["selected_id"]
                     .as_str()
@@ -87,12 +103,8 @@ impl Studio {
         let external = !recording && self.production.external_destination_selected();
         let short = if recording {
             "REC"
-        } else if slot["kind"] == "local_stream" && slot["native_busy"] == true {
-            "UDP"
-        } else if external {
-            "RTMPS"
         } else {
-            "RTMP"
+            self.stream_label(slot)
         };
         let phase = slot["phase"].as_str().unwrap_or("unknown");
         let busy = slot["native_busy"] == true;
@@ -126,7 +138,12 @@ impl Studio {
         } else if busy {
             (
                 if compact {
-                    format!("{short} {}", duration(slot))
+                    let paused = if slot["paused"] == true {
+                        " en pausa"
+                    } else {
+                        ""
+                    };
+                    format!("{short}{paused} {}", duration(slot))
                 } else {
                     "Detener".into()
                 },
@@ -163,9 +180,9 @@ impl Studio {
                 },
                 Command::StartOutput { target },
                 if recording {
-                    "Iniciar grabación MKV"
+                    "Iniciar grabación con el contenedor del perfil"
                 } else if external {
-                    "Revisar e iniciar transmisión al destino RTMPS aprobado"
+                    "Revisar e iniciar transmisión al destino aprobado"
                 } else {
                     "Iniciar transmisión al receptor local configurado"
                 },
@@ -230,10 +247,12 @@ impl Studio {
                 .into(),
                 p.warn,
             )
+        } else if slots[0]["paused"] == true {
+            ("Grabación en pausa".into(), p.warn)
         } else if pending {
             ("Salidas en proceso".into(), p.warn)
         } else if active == 2 {
-            ("Grabando + RTMP".into(), p.live)
+            ("Grabando + transmitiendo".into(), p.live)
         } else if active == 1 {
             (
                 if slots[0]["phase"] == "active" {
@@ -281,13 +300,13 @@ impl Studio {
                 row().child(dot(color)).child(
                     label(
                         if target == OutputTarget::Recording {
-                            "Grabación MKV"
+                            format!("Grabación {}", Self::recording_label(status))
                         } else if slot["kind"] == "local_stream" {
-                            "Transmisión UDP heredada"
+                            "Transmisión UDP heredada".into()
                         } else if self.production.external_destination_selected() {
-                            "Transmisión RTMPS aprobada"
+                            format!("Transmisión {} aprobada", self.stream_label(slot))
                         } else {
-                            "Transmisión RTMP local"
+                            format!("Transmisión {} local", self.stream_label(slot))
                         },
                         p.ink,
                     )
@@ -298,6 +317,9 @@ impl Studio {
             .child(
                 row()
                     .child(self.output_control(status, target, false, cx))
+                    .when(target == OutputTarget::Recording, |row| {
+                        row.child(self.pause_control(status, cx))
+                    })
                     .child(
                         self.action(
                             SharedString::from(format!("preflight-{}", target.name())),
@@ -335,6 +357,18 @@ impl Studio {
                     ),
                     p.secondary,
                 ))
+                .when(
+                    slot["paused_duration_ms"].as_u64().unwrap_or(0) > 0,
+                    |card| {
+                        card.child(label(
+                            format!(
+                                "Tiempo en pausa: {} s, fuera de la grabación",
+                                slot["paused_duration_ms"].as_u64().unwrap_or(0) / 1000
+                            ),
+                            p.secondary,
+                        ))
+                    },
+                )
                 .child(label(
                     format!(
                         "Perfil del intento: {profile} · {} kb/s",
@@ -403,6 +437,6 @@ impl Studio {
             .child(label("Comprobar valida la configuración sin abrir la conexión. Cada salida se detiene y recupera por separado.", p.muted))
             .child(self.destinations_action(cx))
             .when(!self.production.external_destination_selected(), |body| body.child(self.output_settings(cx)))
-            .when(self.production.external_destination_selected(), |body| body.child(label("Modo destino aprobado: la emisión requiere una confirmación local en Transmitir. Cambia al receptor local de prueba desde Destinos RTMPS.", p.secondary)))
+            .when(self.production.external_destination_selected(), |body| body.child(label("Modo destino aprobado: la emisión requiere una confirmación local en Transmitir. Cambia al receptor local de prueba desde Destinos.", p.secondary)))
     }
 }

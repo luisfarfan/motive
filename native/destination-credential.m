@@ -39,7 +39,7 @@ static NSDictionary *destination_binding(const char *binding) {
     NSDictionary *value = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
     if (![value isKindOfClass:NSDictionary.class] || value.count != 6) return nil;
     NSSet *keys = [NSSet setWithArray:@[@"version", @"destination_id", @"protocol", @"host", @"port", @"application"]];
-    if (![[NSSet setWithArray:value.allKeys] isEqual:keys] || ![value[@"version"] isEqual:@2] || ![value[@"protocol"] isEqual:@"rtmps"]) return nil;
+    if (![[NSSet setWithArray:value.allKeys] isEqual:keys] || ![value[@"version"] isEqual:@2] || ![@[@"rtmps", @"srt", @"whip"] containsObject:value[@"protocol"] ?: @""]) return nil;
     if (!destination_ascii(value[@"destination_id"], @"abcdefghijklmnopqrstuvwxyz0123456789-_", 1, 48)) return nil;
     if (!destination_ascii(value[@"host"], @"abcdefghijklmnopqrstuvwxyz0123456789-.:", 1, 253)) return nil;
     NSNumber *port = value[@"port"];
@@ -215,7 +215,11 @@ int motive_destination_credential_begin(void *opaqueWindow, const char *requestJ
         state.alert = [NSAlert new]; state.alert.messageText = @"Guardar credencial de transmisión";
         NSString *host = destination[@"host"];
         NSString *authority = [host containsString:@":"] ? [NSString stringWithFormat:@"[%@]", host] : host;
-        state.alert.informativeText = [NSString stringWithFormat:@"%@\nDestino: %@ · rtmps://%@:%@%@\nLa clave se guarda únicamente en el llavero de macOS. Esta acción no inicia una transmisión.", name, destination[@"destination_id"], authority, destination[@"port"], destination[@"application"]];
+        // Binding protocol names are RTMPS, SRT and WHIP (always over HTTPS).
+        bool srt = [destination[@"protocol"] isEqual:@"srt"];
+        NSString *scheme = [destination[@"protocol"] isEqual:@"whip"] ? @"https" : destination[@"protocol"];
+        NSString *kind = srt ? @"Escribe la frase de cifrado SRT (10 a 79 caracteres). " : @"";
+        state.alert.informativeText = [NSString stringWithFormat:@"%@\nDestino: %@ · %@://%@:%@%@\n%@La clave se guarda únicamente en el llavero de macOS. Esta acción no inicia una transmisión.", name, destination[@"destination_id"], scheme, authority, destination[@"port"], destination[@"application"], kind];
         [state.alert addButtonWithTitle:@"Guardar en Llavero"]; [state.alert addButtonWithTitle:@"Cancelar"];
         state.alert.accessoryView = destination_secure_accessory(state);
         enrollment = state; last_request_id = requestID; atomic_store(&destination_credential_work, true);
@@ -234,6 +238,8 @@ int motive_destination_credential_begin(void *opaqueWindow, const char *requestJ
                 unsigned char c = key[i];
                 valid = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c && strchr("-_.~", c));
             }
+            // libsrt rejects any other length, but only while connecting.
+            if (srt) valid = valid && length >= 10 && length <= 79;
             destination_release_ui(state); secret = nil;
             if (!valid) {
                 if (key) { destination_clear(key, 513); free(key); }

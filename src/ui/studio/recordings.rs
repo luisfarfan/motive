@@ -1,7 +1,10 @@
 //! Recording discovery uses the shared core; Finder receives a validated local
 //! capability. Neither rendering nor the UI owner scans or decodes a directory.
 use super::*;
-use crate::recordings::{RecordingState, ScanPhase};
+use crate::{
+    recordings::{RecordingState, ScanPhase},
+    remux::RemuxPhase,
+};
 
 #[derive(Default)]
 pub(super) struct RecordingsUi {
@@ -43,6 +46,9 @@ impl Studio {
                 .disabled(snapshot.phase == ScanPhase::Scanning || closing)
                 .on_click(cx.listener(|view, _, _, cx| view.refresh_recordings(cx))))
             .child(label("Por verificar: la biblioteca todavía no comprueba el contenido ni la integridad del video.", p.muted));
+        if let Some(remux) = &snapshot.remux {
+            body = body.child(self.remux_line(cx, remux));
+        }
         if let Some(error) = snapshot.error {
             body = body.child(label(
                 format!(
@@ -89,16 +95,70 @@ impl Studio {
                         row.child(label(code, p.warn))
                     })
                     .child(
-                        quiet(("reveal-recording", index), "Mostrar en Finder")
-                            .accessibility_label(format!("Mostrar {id} en Finder"))
-                            .disabled(self.recordings.revealing || closing)
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.reveal_recording(id.clone(), cx)
-                            })),
+                        row()
+                            .when(recording.remuxable, |row| {
+                                row.child(
+                                    self.action(
+                                        ("remux-recording", index),
+                                        "Convertir a MP4",
+                                        Command::RemuxRecording {
+                                            recording_id: id.clone(),
+                                        },
+                                        cx,
+                                    )
+                                    .tooltip("Copia sin recodificar; conserva el MKV")
+                                    .disabled(closing),
+                                )
+                            })
+                            .child(
+                                quiet(("reveal-recording", index), "Mostrar en Finder")
+                                    .accessibility_label(format!("Mostrar {id} en Finder"))
+                                    .disabled(self.recordings.revealing || closing)
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.reveal_recording(id.clone(), cx)
+                                    })),
+                            ),
                     ),
             );
         }
         body
+    }
+
+    fn remux_line(&self, cx: &mut Context<Self>, remux: &crate::remux::RemuxStatus) -> Div {
+        let p = Palette::new(self.dark);
+        let line = row();
+        match remux.phase {
+            RemuxPhase::Running => line
+                .child(
+                    label(
+                        format!("Convirtiendo {} · {} %", remux.id, remux.progress_percent),
+                        p.warn,
+                    )
+                    .flex_1(),
+                )
+                .child(self.action("cancel-remux", "Cancelar", Command::CancelRemux, cx)),
+            RemuxPhase::Completed => line.child(label(
+                format!("{} listo. El MKV original se conserva.", remux.output_id),
+                p.ready,
+            )),
+            RemuxPhase::Cancelled => line.child(label(
+                "Conversión cancelada. El MKV original no cambió.",
+                p.secondary,
+            )),
+            RemuxPhase::Error => line.child(label(
+                match remux.error.as_ref().map(|e| e.code) {
+                    Some("REMUX_OUTPUT_EXISTS") => {
+                        format!("Ya existe {}; no se reemplazó.", remux.output_id)
+                    }
+                    Some("REMUX_NO_SPACE") => "No hay espacio suficiente para crear el MP4.".into(),
+                    code => format!(
+                        "{} · No se pudo convertir. El MKV original no cambió.",
+                        code.unwrap_or("REMUX_FAILED")
+                    ),
+                },
+                p.warn,
+            )),
+        }
     }
 
     fn reveal_recording(&mut self, id: String, cx: &mut Context<Self>) {

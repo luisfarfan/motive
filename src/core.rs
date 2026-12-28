@@ -8,6 +8,8 @@ pub mod creator_packs;
 mod destination_runtime;
 #[path = "destinations.rs"]
 pub mod destinations;
+#[path = "formats.rs"]
+pub mod formats;
 #[path = "output.rs"]
 pub mod output;
 #[path = "output_runtime.rs"]
@@ -134,6 +136,10 @@ pub enum Command {
     Outputs,
     Recordings,
     RefreshRecordings,
+    RemuxRecording {
+        recording_id: String,
+    },
+    CancelRemux,
     OutputDiagnostics {
         target: OutputTarget,
     },
@@ -174,6 +180,12 @@ pub enum Command {
         target: OutputTarget,
     },
     CancelOutputTarget {
+        target: OutputTarget,
+    },
+    PauseOutputTarget {
+        target: OutputTarget,
+    },
+    ResumeOutputTarget {
         target: OutputTarget,
     },
     RecoverOutputTarget {
@@ -292,7 +304,8 @@ fn same_shape(a: &Value, b: &Value) -> bool {
         _ => true,
     }
 }
-pub fn parse_command(value: Value) -> anyhow::Result<Command> {
+pub fn parse_command(mut value: Value) -> anyhow::Result<Command> {
+    output::upgrade_command(&mut value);
     let command: Command = serde_json::from_value(value.clone())?;
     anyhow::ensure!(
         same_shape(&value, &serde_json::to_value(&command)?),
@@ -554,10 +567,10 @@ impl Production {
             "canvas":{"width":self.engine.width,"height":self.engine.height,"fps":self.engine.fps,
                 "configuration":self.project.video.unwrap_or_default(),"capabilities":video::capabilities(),
                 "profile_resolution_configurable":false,"production_resolution_configurable":true,"fps_configurable":true},
-            "audio":{"codec":"aac","bitrate_kbps":160,"sample_rate":48000,"channels":2},
-            "streaming":{"host":"127.0.0.1","port_min":1024,"path":"/live/motive","transport":["rtmp","rtmps"],
+            "formats":formats::capabilities(&self.engine.encoding_info()),"audio":{"codec":"aac","bitrate_kbps":160,"sample_rate":48000,"channels":2},
+            "streaming":{"host":"127.0.0.1","port_min":1024,"path":"/live/motive","transport":output::Transport::ALL,
                 "rtmps_validation":"system_trust_required; trusted media delivery not yet verified",
-                "credentials_supported":true,"credential_storage":"macos_keychain","credential_transport":"rtmps_only",
+                "credentials_supported":true,"credential_storage":"macos_keychain","credential_transport":{"local":["rtmps"],"approved_destination":["rtmps","srt","whip"]},
                 "credential_logging":"freeform_obs_logs_suppressed_after_first_use","public_destinations":false},"simultaneous_outputs":2,"targets":["recording","streaming"],"encoder_sharing":false,"composition_shared":true,"output_contract_version":1,"cancel_connecting_supported":false,
                 "deferred_cancellation_supported":true,"rtmp_lifecycle":"obs-33.0.1-pinned-joinable-workers"})
     }
@@ -579,6 +592,9 @@ impl Production {
         self.source_ready()?;
         let p = self.profile(target);
         p.validate_for_output()?;
+        let route = self.route(target)?;
+        route.validate(p.video_codec)?;
+        route.available(p.video_codec, &self.engine.encoding_info())?;
         if p.encoder == RecordingEncoder::Videotoolbox {
             anyhow::ensure!(
                 self.engine.encoding_info()["videotoolbox_id"].is_string(),
@@ -603,10 +619,6 @@ impl Production {
                     anyhow::ensure!(code == 0, "{}", output::credential_code(code));
                 }
             }
-            anyhow::ensure!(
-                self.engine.encoding_info()["rtmp_available"] == true,
-                "SERVICE_UNAVAILABLE"
-            );
         }
         Ok(())
     }
@@ -1583,6 +1595,11 @@ impl Production {
                 Command::RefreshRecordings => {
                     self.recordings.refresh()?;
                 }
+                Command::RemuxRecording { recording_id } => {
+                    let recording = self.output_snapshot().recording;
+                    self.recordings.remux(&recording_id, &recording)?;
+                }
+                Command::CancelRemux => self.recordings.cancel_remux(),
                 Command::ConfigureVideo { video } => {
                     self.configure_video(Some(video), self.project.variant)?;
                 }
@@ -1689,9 +1706,7 @@ impl Production {
                         .take(65537)
                         .read_to_end(&mut bytes)?;
                     anyhow::ensure!(bytes.len() <= 65536, "PROFILES_TOO_LARGE");
-                    let profiles: ProfileStore = serde_json::from_slice(&bytes)
-                        .map_err(|_| anyhow::anyhow!("INVALID_PROFILES"))?;
-                    profiles.validate()?;
+                    let profiles = ProfileStore::from_json(&bytes)?;
                     if profiles.get(&self.recording_profile).is_err() {
                         self.recording_profile = profiles.profiles[0].id.clone();
                     }
@@ -1707,6 +1722,8 @@ impl Production {
                 Command::StartOutput { target } => self.start_target(target, false)?,
                 Command::StopOutputTarget { target } => self.stop_target(target, false)?,
                 Command::CancelOutputTarget { target } => self.stop_target(target, true)?,
+                Command::PauseOutputTarget { target } => self.pause_target(target, true)?,
+                Command::ResumeOutputTarget { target } => self.pause_target(target, false)?,
                 Command::RecoverOutputTarget { target } => self.recover_target(target)?,
                 Command::CancelAllOutputs => self.cancel_all_outputs(),
                 Command::RecoverOutput => {
@@ -1847,6 +1864,7 @@ impl Production {
                 }
                 Command::RequestShutdown => {
                     self.shutdown_pending = true;
+                    self.recordings.cancel_remux();
                     self.cancel_destination_credential();
                     self.engine
                         .cancel_scene(self.engine.scene_state().operation_id)?;
@@ -1897,6 +1915,7 @@ impl Production {
                 Command::Shutdown => {
                     self.idle()?;
                     self.shutdown_pending = true;
+                    self.recordings.cancel_remux();
                     self.cancel_destination_credential();
                     self.shutdown_requested =
                         !self.recordings.busy() && !self.destination_credential_busy();
@@ -2563,6 +2582,8 @@ mod tests {
             state,
             code: 0,
             active_duration_ms: 1000,
+            paused: false,
+            paused_duration_ms: 0,
             encoding,
             stats: OutputStats::default(),
             diagnostics: None,

@@ -194,9 +194,9 @@ impl Studio {
                     .child(self.action(
                         ("stream-profile", i),
                         if state["output_configuration"]["streaming_profile"] == profile.id {
-                            "✓ RTMP"
+                            "✓ Transmisión"
                         } else {
-                            "RTMP"
+                            "Transmisión"
                         },
                         Command::SelectOutputProfile {
                             target: OutputTarget::Streaming,
@@ -235,6 +235,7 @@ impl Studio {
                     }),
                 ),
             )
+            .child(self.format_settings(&state, cx))
             .child(field(
                 "Bitrate CBR (250–20000 kb/s)",
                 &self.forms.bitrate,
@@ -315,13 +316,13 @@ impl Studio {
             )
             .child(label(
                 format!(
-                    "{}×{} · {} FPS · H.264/AAC · CBR. Ajusta el video en Preferencias.",
+                    "{}×{} · {} FPS · CBR. Ajusta el video en Preferencias.",
                     state["width"], state["height"], state["fps"]
                 ),
                 p.muted,
             ))
             .child(label(
-                "Auto prefiere hardware y conserva el fallback a x264.",
+                "En H.264, Auto prefiere hardware y conserva el fallback a x264. HEVC y AV1 no cambian de codec: si su encoder falla, la salida no inicia.",
                 p.muted,
             ))
     }
@@ -333,14 +334,14 @@ impl Studio {
             || self.forms.revision != self.production.revision;
         col().gap(px(10.))
             .child(label("Receptor de transmisión",p.ink).font_weight(FontWeight::SEMIBOLD))
-            .child(label("127.0.0.1 · /live/motive · configura con ambas salidas detenidas",p.secondary))
+            .child(label("127.0.0.1 · configura con ambas salidas detenidas",p.secondary))
             .child(label(if s["output_configuration"]["endpoint"].is_object() { format!("Configurado: {} · puerto {}",s["output_configuration"]["endpoint"]["transport"].as_str().unwrap_or("—"),s["output_configuration"]["endpoint"]["port"]) } else { "Falta configurar el receptor local antes de transmitir.".into() },p.secondary))
-            .child(row().children([(Transport::Rtmp,"RTMP"),(Transport::Rtmps,"RTMPS")].map(|(transport,name)|quiet(name,name).selected(self.forms.transport==transport).disabled(disabled).on_click(cx.listener(move|v,_,_,cx|{v.forms.transport=transport;cx.notify();})))))
+            .child(row().children(Transport::ALL.map(|transport|(transport,transport.label())).map(|(transport,name)|quiet(name,name).selected(self.forms.transport==transport).disabled(disabled).on_click(cx.listener(move|v,_,_,cx|{v.forms.transport=transport;cx.notify();})))))
             .child(field("Puerto local (1024–65535)",&self.forms.port,p))
             .child(quiet("apply-endpoint","Configurar receptor local").disabled(disabled).on_click(cx.listener(|v,_,_,cx|{match v.forms.endpoint(cx){Ok(endpoint)=>v.form_submit(Command::ConfigureStream{endpoint},cx),Err(e)=>{v.message=e.into();cx.notify();}}})))
             .child(label(format!("Perfil de streaming: {}",s["output_configuration"]["streaming_profile"].as_str().unwrap_or("—")),p.secondary))
             .child(label("Selecciona el perfil con Perfiles de salida en la barra superior.",p.muted))
-            .child(label("RTMPS verifica el certificado y el nombre del receptor.",p.muted))
+            .child(label("RTMPS verifica el certificado y el nombre del receptor. SRT llama a un receptor en modo listener. WHIP usa http y audio Opus. Solo RTMPS admite una clave en modo local.",p.muted))
             .child(field("Referencia Keychain (kc_…; nunca la clave)",&self.forms.credential,p))
             .child(row().child(quiet("bind-credential","Vincular referencia").disabled(disabled).on_click(cx.listener(|v,_,_,cx|{let credential_ref=v.forms.credential.read(cx).value().to_string();if valid_credential_ref(&credential_ref){v.form_submit(Command::SelectStreamCredential{credential_ref:Some(credential_ref)},cx)}else{v.message="Referencia opaca inválida; no se envió ningún valor al núcleo.".into();cx.notify();}})))
                 .child(self.action("clear-credential","Desvincular",Command::SelectStreamCredential{credential_ref:None},cx).disabled(disabled)))

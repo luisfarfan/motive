@@ -173,6 +173,21 @@ impl Production {
     pub fn external_destination_selected(&self) -> bool {
         self.destinations.registry.selected().is_some()
     }
+    /// Protocol of the approved destination, or of the local test receiver.
+    pub fn stream_transport(&self) -> anyhow::Result<super::output::Transport> {
+        if let Some(id) = self.destinations.registry.selected() {
+            return Ok(self
+                .destinations
+                .registry
+                .approved(id)?
+                .protocol
+                .transport());
+        }
+        self.stream_endpoint
+            .as_ref()
+            .map(|endpoint| endpoint.transport)
+            .ok_or_else(|| anyhow::anyhow!("ENDPOINT_REQUIRED"))
+    }
     fn destination_admit_edit(&self) -> anyhow::Result<()> {
         self.destinations.available()?;
         anyhow::ensure!(
@@ -322,7 +337,8 @@ impl Production {
             check,
         )?;
         let (destination, profile) = authority.into_parts();
-        let profile_json = serde_json::to_string(&profile)?;
+        let profile_json =
+            super::formats::Route::Streaming(destination.protocol.transport()).policy(&profile)?;
         let binding = destination.credential_binding()?;
         self.outputs.last_target = OutputTarget::Streaming;
         self.outputs.streaming.begin(

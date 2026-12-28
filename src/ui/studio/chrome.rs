@@ -90,7 +90,7 @@ impl Studio {
                     button.accessibility_label("Biblioteca de grabaciones")
                 })
                 .when(panel == Panel::Destinations, |button| {
-                    button.accessibility_label("Destinos RTMPS aprobados")
+                    button.accessibility_label("Destinos aprobados")
                 })
                 .when(panel == Panel::LiveDeck, |button| {
                     button.accessibility_label("Live Deck de producción")
@@ -103,7 +103,7 @@ impl Studio {
                     "add-source" => "Añadir fuente",
                     "output" => "Estados y controles de grabación y transmisión",
                     "recordings" => "Biblioteca de grabaciones",
-                    "destinations" => "Destinos RTMPS aprobados",
+                    "destinations" => "Destinos aprobados",
                     "live-deck" => "Live Deck de producción",
                     _ => text,
                 }),

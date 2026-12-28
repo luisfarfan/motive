@@ -30,7 +30,9 @@ typedef struct {
     obs_output_t *output;
     obs_service_t *service;
     obs_encoder_t *video_encoder,*audio_encoder;
-    bool network_output,legacy_udp,selected_hardware;
+    bool network_output,legacy_udp,selected_hardware,rtmp_output;
+    atomic_bool teardown;
+    uint64_t pause_started_ns,paused_ns;
     atomic_bool output_started,output_stopped;
     atomic_int output_code;
     atomic_uint_fast64_t started_ns,stopped_ns;
@@ -70,6 +72,7 @@ typedef struct {
     unsigned last_output;
     bool rtmp_loaded,vt_loaded;
     char vt_h264_id[512],vt_unavailable_reason[128];
+    char vt_hevc_id[512],av1_id[64];
     char *encoder_inventory;
     char base[4096], output_module[4096], capture_module[4096], error[512];
 } motive_engine;
@@ -190,6 +193,7 @@ motive_engine *motive_create(const char *base,const char *output_module,const ch
         atomic_init(&e->outputs[i].output_started,false);
         atomic_init(&e->outputs[i].output_stopped,true);
         atomic_init(&e->outputs[i].output_code,0);
+        atomic_init(&e->outputs[i].teardown,false);
         atomic_init(&e->outputs[i].started_ns,0);
         atomic_init(&e->outputs[i].stopped_ns,0);
         output_trace_init(&e->outputs[i].packet_trace);
@@ -228,6 +232,8 @@ motive_engine *motive_create(const char *base,const char *output_module,const ch
             e->error[0]=0;
         }
     }
+    // Optional as well: without it only WHIP is reported unavailable.
+    if (!load_module(e,"obs-webrtc")) e->error[0]=0;
     obs_post_load_modules();
     obs_register_service(&local_service_info);
     obs_register_service(&approved_service_info);
@@ -261,6 +267,7 @@ uint32_t motive_lagged_frames(void) { return obs_get_lagged_frames(); }
 uint64_t motive_busy_drops(motive_engine *e) { return atomic_load(&e->busy_drops); }
 
 #include "output-slots.inc"
+#include "output-formats.inc"
 #include "encoding.inc"
 
 /* Config changes are owner-only and require quiescent output workers. Reserve

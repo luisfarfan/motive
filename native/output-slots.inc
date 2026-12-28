@@ -1,5 +1,8 @@
 /* Two independent encoder/output owners on the same OBS production. */
 static bool start_profile(motive_engine *,output_slot *,const char *,const char *,bool,const char *,const char *);
+static void begin_network_teardown(output_slot *);
+static uint64_t output_paused_ns(output_slot *,uint64_t);
+static void output_pause_finished(output_slot *,uint64_t);
 
 /* Official OBS packet callback: synchronous before the output plugin sees the
  * packet. Counts dispatch, never successful disk/network delivery. The try-lock
@@ -114,9 +117,16 @@ static void capture_output_metrics(output_slot *s) {
 /* 0 quiescent; 1 active; 2 draining; 3 connecting; 4 starting.
  * A stop signal never substitutes for the OBS + H8 worker barrier. */
 static int output_slot_state(output_slot *s) {
-    if (!s->output) return 0;
+    if(atomic_load(&s->teardown))return 2;
+    if (!s->output) {
+        if(s->output_activity) { /* background network release just finished */
+            if(!s->quiescent_ns)s->quiescent_ns=os_gettime_ns();
+            end_output_activity(s);
+        }
+        return 0;
+    }
     capture_output_metrics(s);
-    if(s->network_output) {
+    if(s->rtmp_output) {
         calldata_t state;calldata_init(&state);
         bool known=proc_handler_call(obs_output_get_proc_handler(s->output),"get_thread_state",&state);
         bool connecting=calldata_bool(&state,"connecting");
@@ -126,6 +136,7 @@ static int output_slot_state(output_slot *s) {
     }
     if(atomic_load(&s->output_stopped)) {
         if(obs_output_active(s->output))return 2;
+        if(s->network_output && !s->rtmp_output){begin_network_teardown(s);return 2;}
         if(!s->quiescent_ns)s->quiescent_ns=os_gettime_ns();
         end_output_activity(s);return 0;
     }
@@ -183,7 +194,8 @@ static bool prepare_output_slot(motive_engine *e,unsigned target,bool legacy) {
     s->bytes=0;s->frames=0;s->encoded_frames=0;s->drops=0;
     output_trace_reset(&s->packet_trace);
     s->stop_requested_ns=0;s->stop_returned_ns=0;s->quiescent_ns=0;
-    s->network_output=target==1 && !legacy;s->legacy_udp=legacy;
+    s->network_output=target==1 && !legacy;s->legacy_udp=legacy;s->rtmp_output=false;
+    s->pause_started_ns=0;s->paused_ns=0;
     s->selected_encoder[0]=0;s->fallback_reason[0]=0;s->selected_hardware=false;
     atomic_store(&s->output_started,false);atomic_store(&s->output_stopped,true);
     atomic_store(&s->output_code,0);atomic_store(&s->started_ns,0);atomic_store(&s->stopped_ns,0);
@@ -199,6 +211,7 @@ void motive_stop_output_target(motive_engine *e,unsigned target) {
         if(first)s->stop_requested_ns=os_gettime_ns();
         obs_output_stop(s->output);
         if(first)s->stop_returned_ns=os_gettime_ns();
+        output_pause_finished(s,s->stop_requested_ns); /* libobs resumes before stopping */
     }
 }
 void motive_stop_output(motive_engine *e) {
@@ -226,8 +239,11 @@ char *motive_output_info(motive_engine *e,unsigned target) {
     capture_output_metrics(s);
     uint64_t start=atomic_load(&s->started_ns),stop=atomic_load(&s->stopped_ns);
     uint64_t end=stop ? stop:os_gettime_ns();
+    uint64_t paused=output_paused_ns(s,end);
+    bool paused_now=s->pause_started_ns && !stop;
     NSDictionary *info=@{@"state":@(state),@"code":@(atomic_load(&s->output_code)),
-        @"active_duration_ms":@(start && end>=start ? (end-start)/1000000:0),
+        @"active_duration_ms":@(start && end>=start+paused ? (end-start-paused)/1000000:0),
+        @"paused":@(paused_now),@"paused_duration_ms":@(paused/1000000),
         @"diagnostics":output_diagnostic_summary(s),
         @"stats":@{@"output_bytes":@(s->bytes),@"output_frames":@(s->frames),
             @"output_dropped_frames":@(s->drops),@"encoded_frames":s->legacy_udp ? [NSNull null]:@(s->encoded_frames)},
@@ -239,14 +255,12 @@ char *motive_output_info(motive_engine *e,unsigned target) {
 }
 
 bool motive_start_stream(motive_engine *e,const char *url,const char *profile,const char *credential) {
-    if(!e->rtmp_loaded){snprintf(e->error,sizeof(e->error),"SERVICE_UNAVAILABLE");return false;}
     if(!prepare_output_slot(e,1,false))return false;
     return start_profile(e,&e->outputs[1],url,profile,true,credential,NULL);
 }
 /* Only the local owner grant path calls this separate boundary. The service
  * verifies the full URL against the exact Keychain binding before connecting. */
 bool motive_start_approved_stream(motive_engine *e,const char *url,const char *profile,const char *credential,const char *binding) {
-    if(!e->rtmp_loaded){snprintf(e->error,sizeof(e->error),"SERVICE_UNAVAILABLE");return false;}
     if(!credential || !*credential || !approved_service_url_matches(url,binding)) {
         snprintf(e->error,sizeof(e->error),"INVALID_DESTINATION_BINDING");return false;
     }

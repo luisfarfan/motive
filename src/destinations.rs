@@ -1,6 +1,6 @@
-//! Approved RTMPS destinations. Local review and start grants are not Commands.
+//! Approved RTMPS, SRT and WHIP destinations. Local review and start grants are not Commands.
 //! No network IO, Keychain plaintext, implicit selection or automatic start here.
-use super::output::{OutputProfile, valid_credential_ref};
+use super::output::{OutputProfile, Transport, valid_credential_ref};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -155,6 +155,20 @@ impl ApplicationPath {
 #[serde(rename_all = "snake_case")]
 pub enum DestinationProtocol {
     Rtmps,
+    /// The secret is the AES passphrase; the application is the stream ID.
+    Srt,
+    /// Always HTTPS; the secret is the bearer token.
+    Whip,
+}
+impl DestinationProtocol {
+    pub const ALL: [Self; 3] = [Self::Rtmps, Self::Srt, Self::Whip];
+    pub fn transport(self) -> Transport {
+        match self {
+            Self::Rtmps => Transport::Rtmps,
+            Self::Srt => Transport::Srt,
+            Self::Whip => Transport::Whip,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,12 +211,12 @@ impl DestinationSpec {
     }
     /// Constructed from validated pieces; never accepts a client URL or key.
     pub fn server_url(&self) -> String {
-        format!(
-            "rtmps://{}:{}{}",
-            self.host.authority(),
-            self.port,
-            self.application.as_str()
-        )
+        let (host, port, path) = (self.host.authority(), self.port, self.application.as_str());
+        match self.protocol {
+            DestinationProtocol::Rtmps => format!("rtmps://{host}:{port}{path}"),
+            DestinationProtocol::Srt => format!("srt://{host}:{port}"),
+            DestinationProtocol::Whip => format!("https://{host}:{port}{path}"),
+        }
     }
     /// Version 2 is deliberately incompatible with H8's port-only binding.
     /// The canonical bytes are native Keychain metadata, not the secret.
@@ -220,7 +234,7 @@ impl DestinationSpec {
         Ok(serde_json::to_string(&Binding {
             version: 2,
             destination_id: &self.id,
-            protocol: "rtmps",
+            protocol: self.protocol.transport().name(),
             host: self.host.as_str(),
             port: self.port,
             application: self.application.as_str(),
@@ -568,6 +582,42 @@ mod tests {
         let original = spec.credential_binding().unwrap();
         spec.application = "/other".to_owned().try_into().unwrap();
         assert_ne!(original, spec.credential_binding().unwrap());
+    }
+    #[test]
+    fn protocols_change_the_url_and_need_their_own_approval_and_secret() {
+        let mut bindings = std::collections::BTreeSet::new();
+        for (protocol, name, url) in [
+            (
+                DestinationProtocol::Rtmps,
+                "rtmps",
+                "rtmps://stream.example.com:443/live",
+            ),
+            (
+                DestinationProtocol::Srt,
+                "srt",
+                "srt://stream.example.com:443",
+            ),
+            (
+                DestinationProtocol::Whip,
+                "whip",
+                "https://stream.example.com:443/live",
+            ),
+        ] {
+            let mut spec = spec();
+            spec.protocol = protocol;
+            spec.validate().unwrap();
+            assert_eq!(serde_json::to_value(protocol).unwrap(), name);
+            assert_eq!(spec.server_url(), url);
+            let binding = spec.credential_binding().unwrap();
+            assert!(binding.contains(&format!("\"protocol\":\"{name}\"")));
+            assert!(bindings.insert(binding));
+        }
+        let mut registry = registry();
+        let mut changed = registry.approved("private-test").unwrap().clone();
+        changed.protocol = DestinationProtocol::Srt;
+        registry.upsert_local(changed).unwrap();
+        // Any edit, the protocol included, returns the destination to draft.
+        assert!(registry.approved("private-test").is_err());
     }
     #[test]
     fn store_rejects_unknown_protocol_fields_versions_and_secret_refs() {

@@ -1,6 +1,11 @@
 //! Output definitions are separate from project-v3 scenes and runtime selection.
-use super::RecordingEncoder;
+pub use super::formats::Transport;
+use super::{
+    RecordingEncoder,
+    formats::{Container, Route, VideoCodec},
+};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 pub fn valid_credential_ref(reference: &str) -> bool {
@@ -124,6 +129,10 @@ pub struct NativeOutput {
     pub state: u8,
     pub code: i32,
     pub active_duration_ms: u64,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub paused_duration_ms: u64,
     pub encoding: OutputEncoding,
     pub stats: OutputStats,
     #[serde(default)]
@@ -177,7 +186,11 @@ pub struct OutputRuntime {
     pub path: Option<String>,
     pub stats: OutputStats,
     pub diagnostics: Option<OutputDiagnostics>,
+    /// Media time: excludes every pause.
     pub active_duration_ms: u64,
+    /// A paused recording stays `active`; only its encoders are held.
+    pub paused: bool,
+    pub paused_duration_ms: u64,
     #[serde(skip)]
     pub native_state: u8,
 }
@@ -200,6 +213,8 @@ impl OutputRuntime {
             stats: OutputStats::default(),
             diagnostics: None,
             active_duration_ms: 0,
+            paused: false,
+            paused_duration_ms: 0,
             native_state: 0,
         }
     }
@@ -238,10 +253,13 @@ impl OutputRuntime {
             self.native_busy,
             self.failure.clone(),
             self.cancel_deferred,
+            self.paused,
         );
         self.native_state = observation.state;
         self.native_busy = observation.state != 0;
         self.active_duration_ms = observation.active_duration_ms;
+        self.paused = observation.paused && self.native_busy;
+        self.paused_duration_ms = observation.paused_duration_ms;
         self.stats = observation.stats;
         self.diagnostics = observation.diagnostics;
         self.encoding = observation.encoding;
@@ -273,6 +291,7 @@ impl OutputRuntime {
                 self.native_busy,
                 self.failure.clone(),
                 self.cancel_deferred,
+                self.paused,
             )
     }
     pub fn request_cancel(&mut self) {
@@ -419,6 +438,9 @@ pub struct OutputProfile {
     pub rate_control: RateControl,
     pub keyframe_seconds: u32,
     pub frame_reordering: bool,
+    pub video_codec: VideoCodec,
+    /// Used when this profile records; a stream follows its protocol instead.
+    pub container: Container,
 }
 impl Default for OutputProfile {
     fn default() -> Self {
@@ -429,6 +451,8 @@ impl Default for OutputProfile {
             rate_control: RateControl::Cbr,
             keyframe_seconds: 2,
             frame_reordering: false,
+            video_codec: VideoCodec::H264,
+            container: Container::Mkv,
         }
     }
 }
@@ -471,7 +495,31 @@ impl OutputProfile {
             (1..=10).contains(&self.keyframe_seconds),
             "INVALID_PROFILE: keyframes must be 1..10 seconds"
         );
-        Ok(())
+        anyhow::ensure!(
+            self.video_codec.accepts(self.encoder),
+            "CODEC_ENCODER_UNSUPPORTED: {} no está disponible con este encoder; usa Auto",
+            self.video_codec.label()
+        );
+        Route::Recording(self.container).validate(self.video_codec)
+    }
+}
+/// v1 profiles had no codec or container: they were H.264 in MKV. Fills in only
+/// a profile that names neither, so a half-written v2 one is still rejected.
+fn upgrade_profile(profile: &mut Value) {
+    if let Some(fields) = profile.as_object_mut()
+        && !fields.contains_key("video_codec")
+        && !fields.contains_key("container")
+    {
+        fields.insert("video_codec".into(), json!(VideoCodec::H264));
+        fields.insert("container".into(), json!(Container::Mkv));
+    }
+}
+/// Clients written for v1 profiles keep working on the v2 core.
+pub fn upgrade_command(command: &mut Value) {
+    if command["op"] == "upsert_output_profile"
+        && let Some(profile) = command.get_mut("profile")
+    {
+        upgrade_profile(profile);
     }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -480,19 +528,41 @@ pub struct ProfileStore {
     pub version: u32,
     pub profiles: Vec<OutputProfile>,
 }
+pub const PROFILE_VERSION: u32 = 2;
 impl Default for ProfileStore {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: PROFILE_VERSION,
             profiles: vec![OutputProfile::default()],
         }
     }
 }
 impl ProfileStore {
+    /// Loads v2, or v1 migrated in memory. The file changes only on an explicit
+    /// save, which always writes v2.
+    pub fn from_json(bytes: &[u8]) -> anyhow::Result<Self> {
+        let invalid = |_| anyhow::anyhow!("INVALID_PROFILES");
+        let mut value: Value = serde_json::from_slice(bytes).map_err(invalid)?;
+        if value["version"] == 1 {
+            for profile in value["profiles"].as_array_mut().into_iter().flatten() {
+                anyhow::ensure!(
+                    profile.get("video_codec").is_none() && profile.get("container").is_none(),
+                    "INVALID_PROFILES"
+                );
+                upgrade_profile(profile);
+            }
+            value["version"] = json!(PROFILE_VERSION);
+        }
+        let store: Self = serde_json::from_value(value).map_err(invalid)?;
+        store.validate()?;
+        Ok(store)
+    }
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.version == 1 && !self.profiles.is_empty() && self.profiles.len() <= 16,
-            "INVALID_PROFILES: version 1 and 1..16 profiles required"
+            self.version == PROFILE_VERSION
+                && !self.profiles.is_empty()
+                && self.profiles.len() <= 16,
+            "INVALID_PROFILES: version 2 and 1..16 profiles required"
         );
         let mut ids = BTreeSet::new();
         for p in &self.profiles {
@@ -518,12 +588,6 @@ impl ProfileStore {
         Ok(())
     }
 }
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Transport {
-    Rtmp,
-    Rtmps,
-}
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct LocalEndpoint {
@@ -539,11 +603,13 @@ impl LocalEndpoint {
         Ok(())
     }
     pub fn url(&self) -> String {
-        let scheme = match self.transport {
-            Transport::Rtmp => "rtmp",
-            Transport::Rtmps => "rtmps",
-        };
-        format!("{scheme}://127.0.0.1:{}/live", self.port)
+        // Loopback WHIP is plain HTTP and carries no credential.
+        match self.transport {
+            Transport::Rtmp => format!("rtmp://127.0.0.1:{}/live", self.port),
+            Transport::Rtmps => format!("rtmps://127.0.0.1:{}/live", self.port),
+            Transport::Srt => format!("srt://127.0.0.1:{}", self.port),
+            Transport::Whip => format!("http://127.0.0.1:{}/live", self.port),
+        }
     }
 }
 #[cfg(test)]
@@ -554,6 +620,8 @@ mod tests {
             state,
             code,
             active_duration_ms: u64::from(frames) * 33,
+            paused: false,
+            paused_duration_ms: 0,
             encoding: OutputEncoding::default(),
             diagnostics: None,
             stats: OutputStats {
@@ -706,11 +774,138 @@ mod tests {
         assert_eq!(restored.profiles, store.profiles);
         store.profiles.push(store.profiles[0].clone());
         assert!(store.validate().is_err());
-        store.version = 2;
-        assert!(store.validate().is_err());
+        for version in [1, 3] {
+            let mut other = ProfileStore::default();
+            other.version = version;
+            assert!(other.validate().is_err());
+        }
     }
     #[test]
-    fn default_avoids_reordering_without_migrating_saved_v1_profiles() {
+    fn v1_profiles_load_as_h264_mkv_and_are_saved_as_v2() {
+        let v1 = serde_json::json!({"version":1,"profiles":[
+            {"id":"saved","encoder":"x264","bitrate_kbps":4000,"rate_control":"cbr","keyframe_seconds":3,"frame_reordering":false},
+            {"id":"other","encoder":"auto","bitrate_kbps":900,"rate_control":"cbr","keyframe_seconds":2,"frame_reordering":true}
+        ]});
+        let store = ProfileStore::from_json(v1.to_string().as_bytes()).unwrap();
+        assert_eq!(store.version, 2);
+        assert_eq!(store.profiles[0].encoder, RecordingEncoder::X264);
+        assert_eq!(store.profiles[0].bitrate_kbps, 4000);
+        assert!(store.profiles[1].frame_reordering);
+        for profile in &store.profiles {
+            assert_eq!(profile.video_codec, VideoCodec::H264);
+            assert_eq!(profile.container, Container::Mkv);
+        }
+        let saved = serde_json::to_vec(&store).unwrap();
+        let again = ProfileStore::from_json(&saved).unwrap();
+        assert_eq!(again.profiles, store.profiles);
+
+        let reject = |value: Value| {
+            assert!(
+                ProfileStore::from_json(value.to_string().as_bytes()).is_err(),
+                "{value}"
+            )
+        };
+        let v2 = serde_json::to_value(&store).unwrap();
+        // v2 is strict: a missing choice is never guessed.
+        let mut missing = v2.clone();
+        missing["profiles"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("container");
+        reject(missing);
+        let mut bare = v1.clone();
+        bare["version"] = 2.into();
+        reject(bare);
+        // v1 never had these fields.
+        let mut early = v2.clone();
+        early["version"] = 1.into();
+        reject(early);
+        for (field, value) in [
+            ("container", "avi"),
+            ("video_codec", "prores"),
+            ("audio_codec", "opus"),
+        ] {
+            let mut invalid = v2.clone();
+            invalid["profiles"][0][field] = json!(value);
+            reject(invalid);
+        }
+        let mut future = v2;
+        future["version"] = 3.into();
+        reject(future);
+    }
+    #[test]
+    fn profiles_reject_codecs_their_encoder_or_container_cannot_produce() {
+        use {Container::*, RecordingEncoder::*, VideoCodec::*};
+        for (encoder, codec, container, error) in [
+            (X264, Hevc, Mkv, Some("CODEC_ENCODER_UNSUPPORTED")),
+            (
+                X264,
+                VideoCodec::Av1,
+                Mkv,
+                Some("CODEC_ENCODER_UNSUPPORTED"),
+            ),
+            (
+                Videotoolbox,
+                VideoCodec::Av1,
+                Mkv,
+                Some("CODEC_ENCODER_UNSUPPORTED"),
+            ),
+            (
+                Auto,
+                VideoCodec::Av1,
+                Mov,
+                Some("CODEC_CONTAINER_UNSUPPORTED"),
+            ),
+            (Auto, VideoCodec::Av1, HybridMp4, None),
+            (Videotoolbox, Hevc, HybridMov, None),
+            (X264, H264, Mp4, None),
+        ] {
+            let result = OutputProfile {
+                encoder,
+                video_codec: codec,
+                container,
+                ..OutputProfile::default()
+            }
+            .validate();
+            match error {
+                None => result.unwrap(),
+                Some(code) => assert!(result.unwrap_err().to_string().starts_with(code)),
+            }
+        }
+    }
+    #[test]
+    fn a_v1_upsert_still_works_but_a_partial_v2_one_does_not() {
+        let mut command = json!({"op":"upsert_output_profile","profile":{"id":"old","encoder":"auto",
+            "bitrate_kbps":2500,"rate_control":"cbr","keyframe_seconds":2,"frame_reordering":false}});
+        assert!(crate::core::parse_command(command.clone()).is_ok());
+        command["profile"]["container"] = json!("mp4");
+        assert!(crate::core::parse_command(command.clone()).is_err());
+        command["profile"]["video_codec"] = json!("hevc");
+        assert!(crate::core::parse_command(command.clone()).is_ok());
+        command["profile"]["audio_codec"] = json!("opus");
+        assert!(crate::core::parse_command(command).is_err());
+    }
+    #[test]
+    fn pause_is_visible_media_time_excludes_it_and_the_slot_stays_active() {
+        let mut slot = OutputRuntime::new(OutputTarget::Recording);
+        begin(&mut slot);
+        slot.observe(observation(1, 0, 60));
+        let mut paused = observation(1, 0, 60);
+        paused.paused = true;
+        paused.paused_duration_ms = 5000;
+        assert!(slot.observe(paused.clone()));
+        assert!(slot.paused && slot.native_busy);
+        assert_eq!(slot.phase, OutputPhase::Active);
+        assert_eq!(slot.active_duration_ms, 60 * 33);
+        assert_eq!(slot.paused_duration_ms, 5000);
+        assert!(!slot.observe(paused.clone()));
+        paused.state = 0;
+        slot.observe(paused);
+        assert!(!slot.paused, "a finished output is never paused");
+        assert_eq!(slot.paused_duration_ms, 5000);
+    }
+    #[test]
+    fn default_avoids_reordering_and_v1_migration_keeps_the_saved_setting() {
         assert!(!OutputProfile::default().frame_reordering);
         assert!(OutputProfile::default().warnings().is_empty());
         OutputProfile::default().validate_for_output().unwrap();
@@ -718,9 +913,8 @@ mod tests {
             "id":"saved","encoder":"auto","bitrate_kbps":4000,
             "rate_control":"cbr","keyframe_seconds":2,"frame_reordering":true
         }]});
-        let restored: ProfileStore = serde_json::from_value(saved.clone()).unwrap();
-        restored.validate().unwrap();
-        assert_eq!(serde_json::to_value(&restored).unwrap(), saved);
+        let restored = ProfileStore::from_json(saved.to_string().as_bytes()).unwrap();
+        assert!(restored.profiles[0].frame_reordering);
         let warnings = restored.profiles[0].warnings();
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].code, OutputWarningCode::FrameReorderingTailRisk);
@@ -759,6 +953,20 @@ mod tests {
             let mut v = serde_json::to_value(&e).unwrap();
             v[field] = serde_json::json!("secret");
             assert!(serde_json::from_value::<LocalEndpoint>(v).is_err());
+        }
+        for (transport, url) in [
+            (Transport::Rtmps, "rtmps://127.0.0.1:19351/live"),
+            (Transport::Srt, "srt://127.0.0.1:19351"),
+            (Transport::Whip, "http://127.0.0.1:19351/live"),
+        ] {
+            assert_eq!(
+                LocalEndpoint {
+                    transport,
+                    port: 19351
+                }
+                .url(),
+                url
+            );
         }
         assert!(LocalEndpoint { port: 0, ..e }.validate().is_err());
     }

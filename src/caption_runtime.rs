@@ -182,10 +182,22 @@ impl State {
                     let end = session.recognizer.time_of(heard.end);
                     let words = session.recognizer.words(&heard);
                     let text = heard.text();
-                    let spoken = text.chars().any(char::is_alphanumeric);
-                    if spoken {
+                    // Counted from the voice itself: until the first text of a
+                    // phrase, and from its last word until it settles.
+                    let mut spoken = words
+                        .iter()
+                        .filter(|w| w.text.chars().any(char::is_alphanumeric));
+                    let since = if heard.is_final {
+                        spoken.next_back().map(|word| word.end_ns)
+                    } else {
+                        spoken
+                            .next()
+                            .filter(|_| session.tail.is_empty())
+                            .map(|word| word.start_ns)
+                    };
+                    if let Some(since) = since {
                         let delays = &mut self.delays[usize::from(heard.is_final)];
-                        delays.push_back(now_ns().saturating_sub(end) / 1_000_000);
+                        delays.push_back(now_ns().saturating_sub(since) / 1_000_000);
                         if delays.len() > DELAYS {
                             delays.pop_front();
                         }
@@ -390,7 +402,7 @@ impl Production {
             "on_device":true,"language":captions.settings.language,"input_id":captions.settings.input_id,
             "input":input,"engine":session.and_then(|s|s.engine.as_ref()),"languages":languages,
             "sources":sources,
-            "delay_ms":{"partial":median(&captions.delays[0]),"settled":median(&captions.delays[1])},
+            "delay_ms":{"first_text":median(&captions.delays[0]),"settled":median(&captions.delays[1])},
             "dropped_blocks":Recognizer::dropped_blocks(),
             "recording":{"captioned":captions.takes.iter().any(|t|t.closing.is_none()),
                 "finishing":captions.takes.iter().any(|t|t.closing.is_some()),"last":captions.last_file},
@@ -662,7 +674,7 @@ mod tests {
         );
         assert!(!report.to_string().contains("Hola"));
         let srt = std::fs::read_to_string(directory.join("motive-12.srt")).unwrap();
-        assert_eq!(srt, "1\n00:00:01,000 --> 00:00:01,900\nHola.\n\n");
+        assert_eq!(srt, "1\n00:00:01,000 --> 00:00:01,750\nHola.\n\n");
         let again = take(
             path,
             vec![Word {

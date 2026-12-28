@@ -4,7 +4,7 @@
 use super::cues::Word;
 use serde::Deserialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     ffi::{CStr, CString, c_char, c_void},
     sync::{
         Arc, Mutex,
@@ -22,7 +22,7 @@ unsafe extern "C" {
         event: NativeEvent,
         context: *mut c_void,
     ) -> *mut c_void;
-    fn motive_speech_feed(handle: *mut c_void, samples: *const f32, count: isize) -> bool;
+    fn motive_speech_feed(handle: *mut c_void, samples: *const f32, count: isize) -> i32;
     fn motive_speech_flush(handle: *mut c_void);
     fn motive_speech_close(handle: *mut c_void);
     fn motive_speech_languages(locales: *const c_char, event: NativeEvent, context: *mut c_void);
@@ -117,11 +117,66 @@ pub fn install(id: &str) -> Receiver<Event> {
     events
 }
 
+/// How loud each 20 ms of the last two minutes was; no audio is kept.
+#[derive(Default)]
+struct Levels {
+    peaks: VecDeque<f32>,
+    /// Frames already forgotten.
+    past: usize,
+    current: (usize, f32),
+}
+impl Levels {
+    const FRAME: usize = RATE as usize / 50;
+    const KEPT: usize = 120 * 50;
+    /// Silence that separates two phrases: 200 ms.
+    const PAUSE: usize = 10;
+
+    fn push(&mut self, samples: impl Iterator<Item = f32>) {
+        for sample in samples {
+            self.current = (self.current.0 + 1, self.current.1.max(sample.abs()));
+            if self.current.0 == Self::FRAME {
+                self.peaks.push_back(self.current.1);
+                self.current = (0, 0.);
+                if self.peaks.len() > Self::KEPT {
+                    self.peaks.pop_front();
+                    self.past += 1;
+                }
+            }
+        }
+    }
+    /// Where the voice starts for a phrase whose first word is said to be at
+    /// `start..end` seconds. Apple's Spanish model reports it up to half a
+    /// second late and the English one as early as the previous phrase's end.
+    /// `None` when no pause comes before it, or the room is too loud to tell.
+    fn onset(&self, start: f64, end: f64) -> Option<f64> {
+        let frame = |seconds: f64| {
+            ((seconds.max(0.) * 50.) as usize)
+                .saturating_sub(self.past)
+                .min(self.peaks.len())
+        };
+        let (from, to) = (frame(start - 0.8), frame(end));
+        let loudest = self.peaks.range(from..to).copied().fold(0., f32::max);
+        let (mut quiet, mut onset) = (0, None);
+        for index in from..to {
+            if self.peaks[index] < loudest * 0.08 {
+                quiet += 1;
+            } else {
+                if quiet >= Self::PAUSE {
+                    onset = Some((self.past + index) as f64 / 50.);
+                }
+                quiet = 0;
+            }
+        }
+        onset
+    }
+}
+
 /// Sample position in the session → system time.
 #[derive(Default)]
 pub struct Clock {
     anchors: Vec<(u64, u64)>,
     fed: u64,
+    levels: Levels,
 }
 impl Clock {
     /// Accepts a block and returns how much silence goes before it.
@@ -212,13 +267,31 @@ impl Recognizer {
     }
     pub fn words(&self, heard: &Heard) -> Vec<Word> {
         let clock = self.clock();
+        let first = heard
+            .words
+            .iter()
+            .position(|word| word.0.chars().any(char::is_alphanumeric));
         heard
             .words
             .iter()
-            .map(|(text, start, end)| Word {
-                start_ns: clock.seconds(*start),
-                end_ns: clock.seconds(*end),
-                text: text.clone(),
+            .enumerate()
+            .map(|(index, (text, start, end))| {
+                // A phrase's first word, and any word too long to be one: the
+                // English model joins sentences and stretches the word after
+                // the pause. If the audio does not tell the start, the length
+                // of the word does, because its end is close to exact.
+                let longest = 0.12 + 0.07 * text.trim().chars().count() as f64;
+                let start = if Some(index) == first || end - start > longest + 0.3 {
+                    let onset = clock.levels.onset(*start, *end);
+                    onset.unwrap_or(start.max(end - longest))
+                } else {
+                    *start
+                };
+                Word {
+                    start_ns: clock.seconds(start),
+                    end_ns: clock.seconds(*end),
+                    text: text.clone(),
+                }
             })
             .collect()
     }
@@ -246,17 +319,25 @@ fn pump(handle: *mut c_void, shared: &Shared) {
         while let Some((timestamp, samples)) = next() {
             let mut clock = shared.clock.lock().unwrap_or_else(|e| e.into_inner());
             let fill = clock.push(timestamp, samples.len() as u64);
+            clock.levels.push(std::iter::repeat_n(0., fill as usize));
+            clock.levels.push(samples.iter().copied());
             drop(clock);
             audio.resize(audio.len() + fill as usize, 0.);
             audio.extend_from_slice(&samples);
             let end = timestamp + samples.len() as u64 * 1_000_000_000 / RATE;
             shared.last_audio_ns.store(end, Ordering::Relaxed);
         }
-        if !audio.is_empty()
-            && !unsafe { motive_speech_feed(handle, audio.as_ptr(), audio.len() as isize) }
-        {
-            shared.behind.store(true, Ordering::Relaxed);
-            return;
+        if !audio.is_empty() {
+            match unsafe { motive_speech_feed(handle, audio.as_ptr(), audio.len() as isize) } {
+                // Still loading: that audio is outside the session, whose clock
+                // starts with the first block it takes.
+                0 => *shared.clock.lock().unwrap_or_else(|e| e.into_inner()) = Clock::default(),
+                1 => {}
+                _ => {
+                    shared.behind.store(true, Ordering::Relaxed);
+                    return;
+                }
+            }
         }
         let until = shared.flush_until.load(Ordering::Relaxed);
         if until > 0
@@ -308,6 +389,24 @@ mod tests {
         }
         let last = 59_999 * step;
         assert!(clock.at(clock.fed - BLOCK).abs_diff(last) <= SLACK_NS);
+    }
+    #[test]
+    fn a_phrase_starts_where_the_voice_does() {
+        let mut levels = Levels::default();
+        let tone =
+            |seconds: f64, level: f32| std::iter::repeat_n(level, (seconds * RATE as f64) as usize);
+        // Voice until 1 s, a noisy pause until 2.6 s, voice until 4 s.
+        levels.push(tone(1., 0.4).chain(tone(1.6, 0.01)).chain(tone(1.4, 0.4)));
+        for (start, end) in [(1.1, 3.0), (2.98, 3.13), (2.6, 3.0)] {
+            assert_eq!(levels.onset(start, end), Some(2.6), "{start}");
+        }
+        assert_eq!(levels.onset(3.6, 3.9), None, "no pause before it");
+        assert_eq!(levels.onset(1.1, 2.4), None, "nothing was said there");
+        assert_eq!(levels.onset(90., 91.), None);
+        // Two minutes later the same moments are forgotten, not confused.
+        levels.push(tone(121., 0.01).chain(tone(1., 0.4)));
+        assert_eq!(levels.onset(2.98, 3.13), None);
+        assert_eq!(levels.onset(125.3, 125.6), Some(125.));
     }
     #[test]
     fn native_events_are_closed_and_typed() {

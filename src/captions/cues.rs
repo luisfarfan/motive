@@ -6,7 +6,7 @@ const CUE_CHARS: usize = LINE_CHARS * 2;
 const MAX_CUE_MS: u64 = 6_000;
 const PAUSE_MS: u64 = 700;
 /// A cue stays a little after its last word, never into the next cue.
-const LINGER_MS: u64 = 400;
+const LINGER_MS: u64 = 250;
 
 /// One recognised word on the system clock, in nanoseconds.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,12 +98,6 @@ pub fn words(pieces: impl IntoIterator<Item = Word>) -> Vec<Word> {
             }),
         }
         open = !piece.text.ends_with(char::is_whitespace);
-    }
-    // The English recogniser starts a phrase's first word where the previous
-    // phrase ended, silence included. Its end is exact, so it sets the start.
-    for word in &mut result {
-        let longest = (120 + 70 * word.text.chars().count() as u64).min(1_200) * 1_000_000;
-        word.start_ns = word.start_ns.max(word.end_ns.saturating_sub(longest));
     }
     result
 }
@@ -251,12 +245,6 @@ mod tests {
         ]);
         assert_eq!(english.len(), 3);
         assert!(words([word(0, 1, "."), word(1, 2, "  ")]).is_empty());
-    }
-    #[test]
-    fn a_first_word_stretched_over_silence_starts_near_its_end() {
-        let heard = words([word(5_000, 6_800, "If"), word(6_800, 7_000, " you")]);
-        assert_eq!(heard[0], word(6_540, 6_800, "If"));
-        assert_eq!(heard[1], word(6_800, 7_000, "you"));
     }
     #[test]
     fn times_follow_the_recording_across_a_pause() {

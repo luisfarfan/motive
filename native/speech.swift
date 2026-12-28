@@ -93,8 +93,11 @@ private func payload(_ text: AttributedString, _ range: CMTimeRange, final: Bool
     return ["final": final, "start": seconds(range.start), "end": seconds(range.end), "words": words]
 }
 
+/// `notReady` audio is not part of the session, so its clock must not count it.
+private enum Fed: Int32 { case notReady = 0, taken, behind }
+
 private protocol Session: AnyObject {
-    func feed(_ samples: UnsafePointer<Float>, _ count: Int) -> Bool
+    func feed(_ samples: UnsafePointer<Float>, _ count: Int) -> Fed
     func flush()
     func close()
 }
@@ -156,14 +159,14 @@ private final class AnalyzerSession: Session, @unchecked Sendable {
         }
         lock.withLock { (self.converter, self.continuation, self.analyzer) = (nil, nil, nil) }
     }
-    /// False only when recognition is over a minute behind.
-    func feed(_ samples: UnsafePointer<Float>, _ count: Int) -> Bool {
+    func feed(_ samples: UnsafePointer<Float>, _ count: Int) -> Fed {
         let (converter, continuation) = lock.withLock { (self.converter, self.continuation) }
-        guard let converter, let continuation, count > 0,
+        guard let converter, let continuation else { return .notReady }
+        guard count > 0,
               let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(count)),
               let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat,
                   frameCapacity: AVAudioFrameCount(Double(count) * converter.outputFormat.sampleRate / 48000) + 64)
-        else { return true }
+        else { return .taken }
         input.frameLength = AVAudioFrameCount(count)
         input.floatChannelData![0].update(from: samples, count: count)
         var given = false
@@ -173,9 +176,9 @@ private final class AnalyzerSession: Session, @unchecked Sendable {
             status.pointee = .haveData
             return input
         }
-        guard output.frameLength > 0 else { return true }
-        if case .dropped = continuation.yield(AnalyzerInput(buffer: output)) { return false }
-        return true
+        guard output.frameLength > 0 else { return .taken }
+        if case .dropped = continuation.yield(AnalyzerInput(buffer: output)) { return .behind }
+        return .taken
     }
     /// Settles everything heard so far without ending the session.
     func flush() {
@@ -201,7 +204,7 @@ private final class UnavailableSession: Session {
         listener.send(.failed, "CAPTIONS_NEED_MACOS_26")
         listener.send(.closed, "")
     }
-    func feed(_ samples: UnsafePointer<Float>, _ count: Int) -> Bool { true }
+    func feed(_ samples: UnsafePointer<Float>, _ count: Int) -> Fed { .notReady }
     func flush() {}
     func close() {}
 }
@@ -217,8 +220,8 @@ func motiveSpeechOpen(_ locale: UnsafePointer<CChar>, _ event: @escaping SpeechE
     return Unmanaged.passRetained(Box(session)).toOpaque()
 }
 @_cdecl("motive_speech_feed")
-func motiveSpeechFeed(_ handle: UnsafeMutableRawPointer, _ samples: UnsafePointer<Float>, _ count: Int) -> Bool {
-    Unmanaged<Box>.fromOpaque(handle).takeUnretainedValue().session.feed(samples, count)
+func motiveSpeechFeed(_ handle: UnsafeMutableRawPointer, _ samples: UnsafePointer<Float>, _ count: Int) -> Int32 {
+    Unmanaged<Box>.fromOpaque(handle).takeUnretainedValue().session.feed(samples, count).rawValue
 }
 @_cdecl("motive_speech_flush")
 func motiveSpeechFlush(_ handle: UnsafeMutableRawPointer) {

@@ -28,11 +28,13 @@ impl Live {
             .trim_end();
         let words = text.chars().any(char::is_alphanumeric);
         if is_final {
-            self.partial = None;
+            // Settling adds nothing to read, so it does not add time either:
+            // it can come seconds after the phrase left the screen.
+            let at_ms = self.partial.take().map_or(now_ms, |p| p.at_ms);
             if words {
                 self.settled.push_back(Phrase {
                     text: text.into(),
-                    at_ms: now_ms,
+                    at_ms,
                 });
                 if self.settled.len() > SETTLED {
                     self.settled.pop_front();
@@ -104,6 +106,8 @@ mod tests {
         assert_eq!(shown.len(), 2);
         assert_ne!(before, after);
         assert!(live.view(4000, 7500).1.is_empty());
+        live.hear("tres.", true, 9000);
+        assert!(live.view(4000, 9000).1.is_empty(), "settled after leaving");
         live.clear();
         assert!(live.view(4000, 3500).1.is_empty());
     }

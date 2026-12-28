@@ -70,3 +70,21 @@ bool motive_lifecycle_allow_quit(void) {
     atomic_store(&quit_authorized,true);
     return true;
 }
+
+/* Stage Manager moves the windows of every other app aside when an app is
+ * activated, and a window set aside stops producing captured content. Letting
+ * the studio window join other apps' sets keeps the captured one on stage when
+ * the owner comes back to Motive. It does not cover switching to a third app.
+ * view is GPUI's live NSView, borrowed for this call. */
+bool motive_lifecycle_share_stage(void *view) {
+    if (![NSThread isMainThread] || !view) return false;
+    NSWindow *window=((__bridge NSView *)view).window;
+    if (!window) return false;
+    if (@available(macOS 13.0, *)) {
+        NSWindowCollectionBehavior behavior=window.collectionBehavior;
+        behavior&=~(NSWindowCollectionBehaviorPrimary|NSWindowCollectionBehaviorAuxiliary);
+        window.collectionBehavior=behavior|NSWindowCollectionBehaviorCanJoinAllApplications;
+        return true;
+    }
+    return false;
+}

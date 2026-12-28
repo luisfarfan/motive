@@ -20,6 +20,17 @@ unsafe extern "C" {
     fn motive_lifecycle_install() -> bool;
     fn motive_lifecycle_take_quit_request() -> bool;
     fn motive_lifecycle_allow_quit() -> bool;
+    fn motive_lifecycle_share_stage(view: *mut std::ffi::c_void) -> bool;
+}
+/// Keeps a captured window on stage when Motive takes the focus (H23).
+fn share_stage(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = HasWindowHandle::window_handle(window)
+        && let RawWindowHandle::AppKit(handle) = handle.as_raw()
+    {
+        // GPUI retains this NSView for the synchronous call.
+        unsafe { motive_lifecycle_share_stage(handle.ns_view.as_ptr()) };
+    }
 }
 fn take_native_quit_request() -> bool {
     unsafe { motive_lifecycle_take_quit_request() }
@@ -86,6 +97,7 @@ fn main() -> anyhow::Result<()> {
         match setup {
             Ok((production, server, requests)) => {
                 let (studio_window, view) = open_window(ui::window_options(cx), cx, |window, cx| {
+                    share_stage(window);
                     let view = cx.new(|cx| Studio::new(production, server, requests, window, cx));
                     let weak = view.downgrade();
                     window.on_window_should_close(cx, move |window, cx| {

@@ -412,20 +412,38 @@ static NSString *permission_status(AVMediaType type) {
     }
 }
 #include "capture-targets.inc"
-char *motive_devices(void) {
-    NSMutableArray *cameras=[NSMutableArray array];
-    for (AVCaptureDevice *d in camera_devices()) if (d.connected)
-        [cameras addObject:@{@"id":d.uniqueID,@"name":d.localizedName}];
-    NSArray *windows=window_inventory(),*displays=capture_displays();
-    NSDictionary *object=@{@"windows":windows,@"audio":audio_inventory(),@"cameras":cameras,
-        @"displays":displays,@"applications":capture_applications(windows,displays),
-        @"screen_permission":@(CGPreflightScreenCaptureAccess()),
-        @"microphone_permission":@([permission_status(AVMediaTypeAudio) isEqualToString:@"authorized"]),
-        @"camera_permission":@([permission_status(AVMediaTypeVideo) isEqualToString:@"authorized"]),
-        @"microphone_authorization":permission_status(AVMediaTypeAudio),@"camera_authorization":permission_status(AVMediaTypeVideo)};
-    NSData *json=[NSJSONSerialization dataWithJSONObject:object options:0 error:nil];
-    return strdup([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
+/* A device query has two halves. The owner's half is the part that belongs to
+ * its thread: libobs lists the audio inputs and AppKit the screens. The other
+ * half asks other processes (WindowServer, LaunchServices, the camera services
+ * and, for the permissions, TCC), where one answer can take seconds on a
+ * loaded machine. It calls neither libobs nor AppKit and may run on any
+ * thread. The value passed between them is immutable and consumed once. */
+void *motive_devices_begin(void) {
+    return (void *)CFBridgingRetain(@{@"audio":audio_inventory(),@"displays":capture_displays()});
 }
+void motive_devices_discard(void *begun) { if (begun) CFRelease(begun); }
+char *motive_devices_finish(void *begun) {
+    if (!begun) return NULL;
+    @autoreleasepool { // A worker thread has no pool of its own.
+        NSDictionary *owner=CFBridgingRelease(begun);
+        NSMutableArray *cameras=[NSMutableArray array];
+        for (AVCaptureDevice *d in camera_devices()) if (d.connected)
+            [cameras addObject:@{@"id":d.uniqueID,@"name":d.localizedName}];
+        NSArray *windows=window_inventory(),*displays=owner[@"displays"];
+        // One TCC round trip per media type.
+        NSString *microphone=permission_status(AVMediaTypeAudio),*camera=permission_status(AVMediaTypeVideo);
+        NSDictionary *object=@{@"windows":windows,@"audio":owner[@"audio"],@"cameras":cameras,
+            @"displays":displays,@"applications":capture_applications(windows,displays),
+            @"screen_permission":@(CGPreflightScreenCaptureAccess()),
+            @"microphone_permission":@([microphone isEqualToString:@"authorized"]),
+            @"camera_permission":@([camera isEqualToString:@"authorized"]),
+            @"microphone_authorization":microphone,@"camera_authorization":camera};
+        NSData *json=[NSJSONSerialization dataWithJSONObject:object options:0 error:nil];
+        return strdup([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
+    }
+}
+// Both halves on the owner, for a command that needs the list of this moment.
+char *motive_devices(void) { return motive_devices_finish(motive_devices_begin()); }
 void motive_free(char *value) { free(value); }
 #include "overlays/sources.inc"
 #include "overlays/animation.inc"

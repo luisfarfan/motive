@@ -415,9 +415,10 @@ static NSString *permission_status(AVMediaType type) {
 /* A device query has two halves. The owner's half is the part that belongs to
  * its thread: libobs lists the audio inputs and AppKit the screens. The other
  * half asks other processes (WindowServer, LaunchServices, the camera services
- * and, for the permissions, TCC), where one answer can take seconds on a
- * loaded machine. It calls neither libobs nor AppKit and may run on any
- * thread. The value passed between them is immutable and consumed once. */
+ * and, for the permissions, TCC). Their answers take about 0.1 s together, and
+ * seconds when the machine is busy and macOS has lowered the app's priority.
+ * It calls neither libobs nor AppKit and may run on any thread. The value
+ * passed between the halves is immutable and consumed once. */
 void *motive_devices_begin(void) {
     return (void *)CFBridgingRetain(@{@"audio":audio_inventory(),@"displays":capture_displays()});
 }

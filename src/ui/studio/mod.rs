@@ -99,9 +99,9 @@ impl Studio {
                             // Freeze choices while a picker is open: activating windows can
                             // reorder the OS inventory between pointer-down and pointer-up.
                             if view.picker.is_none() {
-                                // Only the owner's half runs here. The OS and
-                                // permission queries can take seconds on a loaded
-                                // machine and are answered by a worker.
+                                // Only the owner's half runs here. The window,
+                                // camera and permission queries wait for other
+                                // processes, so a worker asks them.
                                 view.request_devices();
                             }
                             view.last_device_refresh = Instant::now();

@@ -214,8 +214,8 @@ pub struct CredentialEnrollmentResult {
 }
 
 /// The owner's half of a device query (`native/engine.m`): the libobs audio
-/// inventory and the AppKit screens, already read. Finishing it asks other
-/// processes and can take seconds on a loaded machine, so the periodic poll
+/// inventory and the AppKit screens, already read. Finishing it waits for
+/// other processes, about 0.1 s and sometimes seconds, so the periodic poll
 /// finishes it on a worker. Dropping it unfinished releases it.
 pub struct DeviceQuery(*mut c_void);
 // SAFETY: an immutable Foundation value with a single owner; `finish` consumes

@@ -2,12 +2,14 @@
 //! owner thread.
 //!
 //! Listing windows, cameras and applications and reading the macOS privacy
-//! permissions asks other processes (WindowServer, LaunchServices, TCC). On a
-//! loaded machine one of those answers can take seconds, and the owner would
-//! miss the control socket's answer window while it waits. So the owner only
-//! prepares the half that belongs to it, one worker asks the rest, and the
-//! owner picks the answer up on a later heartbeat. One query at a time: a slow
-//! answer delays the next request instead of queueing behind it.
+//! permissions asks other processes (WindowServer, LaunchServices, TCC). The
+//! answers take about 0.1 s together, and seconds when the machine is busy
+//! and macOS has lowered the app's priority; an owner that waits for them
+//! misses the control socket's answer window. So the owner only prepares the
+//! half that belongs to it, one worker asks the rest, and the owner picks the
+//! answer up on a later heartbeat. One query at a time: a slow answer delays
+//! the next request instead of queueing behind it. Measurements are in
+//! `docs/h24-device-poll.md`.
 use super::Studio;
 use serde_json::{Value, json};
 use std::{

@@ -131,6 +131,7 @@ impl VerifiedIngress {
                 authorized_users: self.users.clone(),
                 // Synthetic confidence is never verified recognizer evidence.
                 confidence_origins: BTreeSet::new(),
+                live_simulation_origins: BTreeSet::new(),
             },
         })
     }

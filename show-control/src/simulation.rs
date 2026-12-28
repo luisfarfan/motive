@@ -200,6 +200,7 @@ pub fn trust() -> Trust {
         ]),
         authorized_users: BTreeSet::from(["creator".into()]),
         confidence_origins: BTreeSet::from(["simulator".into()]),
+        live_simulation_origins: BTreeSet::new(),
     }
 }
 pub fn event(id: &str, payload: Payload) -> Event {

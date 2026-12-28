@@ -208,6 +208,38 @@ static void video_filters_commit(visual_source *s,filter_plan *plan) {
         obs_source_filter_set_index(s->source,plan->next[plan->count-1-k].filter,k);
     memcpy(s->filters,plan->next,sizeof(s->filters));s->filter_count=plan->count;plan->count=0;
 }
+/* A live edit that adds a filter is committed between two frames. Crop and
+ * scale size themselves in libobs's video tick; a frame rendered before that
+ * first tick draws the layer at 0x0, which is a missing layer in a recording.
+ * Graphics tasks run after a frame is rendered and before the next tick, so a
+ * chain committed there is ticked before it is ever drawn. The owner waits
+ * for that point; if the video thread does not get there in time, it commits
+ * from here as before and the queued task does nothing. */
+#include <util/threading.h>
+enum {FILTER_COMMIT_QUEUED,FILTER_COMMIT_TAKEN,FILTER_COMMIT_WITHDRAWN};
+typedef struct {atomic_int state;os_event_t *done;visual_source *source;filter_plan *plan;} filter_commit;
+static void filter_commit_run(void *param) {
+    filter_commit *commit=param;int expected=FILTER_COMMIT_QUEUED;
+    if(atomic_compare_exchange_strong(&commit->state,&expected,FILTER_COMMIT_TAKEN)) {
+        video_filters_commit(commit->source,commit->plan);os_event_signal(commit->done);
+    } else {os_event_destroy(commit->done);free(commit);}
+}
+static void video_filters_commit_between_frames(visual_source *s,filter_plan *plan) {
+    bool created=false;
+    for(size_t i=0;i<plan->count;i++)created|=plan->created[i];
+    filter_commit *commit=created ? calloc(1,sizeof(*commit)):NULL;
+    if(commit && os_event_init(&commit->done,OS_EVENT_TYPE_MANUAL)) {free(commit);commit=NULL;}
+    if(!commit) {video_filters_commit(s,plan);return;}
+    commit->source=s;commit->plan=plan;
+    obs_queue_task(OBS_TASK_GRAPHICS,filter_commit_run,commit,false);
+    int expected=FILTER_COMMIT_QUEUED;
+    if(os_event_timedwait(commit->done,200)
+        && atomic_compare_exchange_strong(&commit->state,&expected,FILTER_COMMIT_WITHDRAWN)) {
+        video_filters_commit(s,plan);return;   // the queued task frees itself when it runs
+    }
+    os_event_wait(commit->done);   // taken: it has finished or is about to, and then never looks at the plan again
+    os_event_destroy(commit->done);free(commit);
+}
 bool motive_sync_source_filters(motive_engine *e,const char *source_id,const char *json) {
     e->error[0]=0;
     visual_source *source=NULL;
@@ -217,7 +249,7 @@ bool motive_sync_source_filters(motive_engine *e,const char *source_id,const cha
     if(![desired isKindOfClass:NSArray.class]) {snprintf(e->error,sizeof(e->error),"INVALID_FILTER_CHAIN");return false;}
     filter_plan plan;
     if(!video_filters_stage(e,source,desired,&plan))return false;
-    video_filters_commit(source,&plan);
+    video_filters_commit_between_frames(source,&plan);
     return true;
 }
 /* Observation only: what libobs actually has attached, in chain order. */

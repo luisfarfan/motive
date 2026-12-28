@@ -1,6 +1,8 @@
 #import <AppKit/AppKit.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <time.h>
 
 /* Public AppKit termination policy. No libobs, GPUI state, main-thread waits,
  * method replacement, private selectors, or private delegate class knowledge.
@@ -14,6 +16,7 @@
  * the original identity, hence restoration before the final quit request. */
 static atomic_bool quit_requested;
 static atomic_bool quit_authorized;
+static atomic_bool termination_requested;
 
 @interface MotiveTerminationDelegate : NSObject <NSApplicationDelegate>
 @property(nonatomic, strong) id<NSApplicationDelegate> originalDelegate;
@@ -87,4 +90,57 @@ bool motive_lifecycle_share_stage(void *view) {
         return true;
     }
     return false;
+}
+/* SIGTERM and SIGINT ask for the same orderly close as Quit, without a dialog.
+ * The first one only raises a flag for the owner's heartbeat. A second one, or an
+ * owner that does not react in time, ends the process as the signal always did:
+ * a frozen Motive must stay killable without SIGKILL. */
+static const int64_t termination_patience = 15*NSEC_PER_SEC;
+static const uint64_t termination_repeat = NSEC_PER_SEC;
+static uint64_t termination_time; /* only on the signal queue */
+
+static void termination_default(int sig, const char *reason) {
+    static bool ending; /* the source also observes the signal sent below */
+    if (ending) return;
+    ending=true;
+    fprintf(stderr,"{\"ok\":false,\"error\":{\"code\":\"%s\",\"message\":\"signal %d\"}}\n",reason,sig);
+    signal(sig,SIG_DFL);
+    kill(getpid(),sig);
+}
+static void termination_ignored_by_handler(int sig) {(void)sig;}
+static void termination_received(int sig, dispatch_queue_t queue) {
+    uint64_t now=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (termination_time) {
+        /* A terminal and its wrapper often deliver the same request twice. */
+        if (now-termination_time>=termination_repeat) termination_default(sig,"TERMINATION_REPEATED");
+        return;
+    }
+    termination_time=now;
+    atomic_store(&termination_requested,true);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,termination_patience),queue,^{
+        if (atomic_load(&termination_requested)) termination_default(sig,"TERMINATION_UNATTENDED");
+    });
+}
+void motive_lifecycle_handle_signals(void) {
+    static dispatch_source_t sources[2];
+    if (sources[0] || sources[1]) return;
+    dispatch_queue_t queue=dispatch_queue_create("local.motive.signals",DISPATCH_QUEUE_SERIAL);
+    const int signals[2]={SIGTERM,SIGINT};
+    for (int i=0;i<2;i++) {
+        int sig=signals[i];
+        struct sigaction previous;
+        /* Whoever launched us with the signal ignored (nohup, a shell's '&') meant it. */
+        if (sigaction(sig,NULL,&previous)!=0 || previous.sa_handler==SIG_IGN) continue;
+        sources[i]=dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL,(uintptr_t)sig,0,queue);
+        if (!sources[i]) continue;
+        dispatch_source_set_event_handler(sources[i],^{termination_received(sig,queue);});
+        dispatch_resume(sources[i]);
+        /* Ctrl-C reaches the whole process group. Ignored, not handled, because a
+         * child inherits only that: the OBS muxer then lives to finish its file.
+         * SIGTERM is for one process, so children keep its default action. */
+        signal(sig,sig==SIGINT ? SIG_IGN:termination_ignored_by_handler);
+    }
+}
+bool motive_lifecycle_take_termination(void) {
+    return atomic_exchange(&termination_requested,false);
 }

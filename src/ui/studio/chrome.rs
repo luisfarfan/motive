@@ -104,6 +104,9 @@ impl Studio {
                 .when(panel == Panel::Connectors, |button| {
                     button.accessibility_label("Cuentas conectadas")
                 })
+                .when(panel == Panel::Social, |button| {
+                    button.accessibility_label("Chat y alertas")
+                })
                 .tooltip(match id {
                     "audio" => "Configurar mixer de audio",
                     "profiles" => "Perfiles de salida",
@@ -116,6 +119,7 @@ impl Studio {
                     "live-deck" => "Live Deck de producción",
                     "hotkeys" => "Atajos globales",
                     "connectors" => "Conectar cuenta de Twitch, YouTube o Kick",
+                    "social" => "Chat y alertas de tu audiencia",
                     _ => text,
                 }),
             None,
@@ -184,6 +188,7 @@ impl Studio {
                     .child(self.panel_button(Panel::Recordings, "", IconName::FolderOpen, cx))
                     .child(self.panel_button(Panel::Destinations, "", IconName::Globe, cx))
                     .child(self.panel_button(Panel::Connectors, "", IconName::CircleUser, cx))
+                    .child(self.panel_button(Panel::Social, "", IconName::MessageCircle, cx))
                     .child(self.panel_button(Panel::LiveDeck, "Live Deck", IconName::Layers, cx))
                     .child(self.panel_button(Panel::Agent, "MCP", IconName::Circle, cx))
                     .child(self.output_control(status, OutputTarget::Recording, true, cx))

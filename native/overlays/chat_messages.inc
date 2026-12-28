@@ -10,9 +10,12 @@ uint64_t motive_chat_stamp(motive_engine *e,const char *id) {
     overlay_native *o=overlay_chat_find(e,id);if (!o) return 0;
     pthread_mutex_lock(&o->lock);uint64_t stamp=o->chat?o->chat->stamp:0;pthread_mutex_unlock(&o->lock);return stamp;
 }
-uint32_t motive_chat_count(motive_engine *e,const char *id) {
-    overlay_native *o=overlay_chat_find(e,id);if (!o) return 0;
-    pthread_mutex_lock(&o->lock);uint32_t count=o->chat?o->chat->shown:0;pthread_mutex_unlock(&o->lock);return count;
+/* Ids on screen from top to bottom, without rows that are leaving. */
+uint32_t motive_chat_shown(motive_engine *e,const char *id,uint64_t *ids,uint32_t capacity) {
+    overlay_native *o=overlay_chat_find(e,id);if (!o || !ids) return 0;
+    uint32_t count=0;pthread_mutex_lock(&o->lock);
+    for (unsigned i=0;o->chat && i<o->chat->count && count<capacity;i++) if (!o->chat->rows[i].leaving) ids[count++]=o->chat->rows[i].id;
+    pthread_mutex_unlock(&o->lock);return count;
 }
 /* `messages` is the whole desired list, oldest first. Rows already on screen
  * are matched by id and only move. Owner thread. */
@@ -25,8 +28,7 @@ bool motive_chat_update(motive_engine *e,const char *id,const char *json) { @aut
     pthread_mutex_lock(&o->lock);
     if (!o->chat) o->chat=calloc(1,sizeof(*o->chat));
     struct overlay_chat *chat=o->chat;overlay_chat_config c=o->config.chat;
-    uint64_t known[CHAT_ROWS];unsigned known_count=0;
-    if (chat) for (unsigned i=0;i<chat->count;i++) if (!chat->rows[i].leaving) known[known_count++]=chat->rows[i].id;
+    uint64_t newest=chat?chat->newest:0;
     bool settle=chat && !chat->stamp,panel=chat && c.style==CHAT_PANEL && !chat->panel.width;
     pthread_mutex_unlock(&o->lock);
     if (!chat) return false;
@@ -37,9 +39,8 @@ bool motive_chat_update(motive_engine *e,const char *id,const char *json) { @aut
     double budget=c.height*2.0;
     for (NSDictionary *m in messages.reverseObjectEnumerator) {
         if (budget<=0 || ![m isKindOfClass:[NSDictionary class]]) break;
-        uint64_t mid=[m[@"id"] unsignedLongLongValue];bool have=false;
-        for (unsigned i=0;i<known_count;i++) have|=known[i]==mid;
-        if (have) continue;
+        uint64_t mid=[m[@"id"] unsignedLongLongValue];
+        if (mid<=newest) break; /* On screen, or it already left for lack of room. */
         chat_row *row=&fresh[fresh_count];row->id=mid;
         if (overlay_chat_rasterize(&c,m,row)) {budget-=row->height;fresh_count++;}
         else memset(row,0,sizeof(*row));
@@ -55,6 +56,7 @@ bool motive_chat_update(motive_engine *e,const char *id,const char *json) { @aut
     while (chat->count+fresh_count>CHAT_ROWS) overlay_chat_remove_locked(chat,0);
     unsigned before=chat->count;
     for (unsigned i=fresh_count;i-->0;) chat->rows[chat->count++]=fresh[i];
+    if (fresh_count) chat->newest=fresh[0].id;
     /* Place from the bottom up. A message that does not fit whole leaves. */
     float pad=c.style==CHAT_PANEL?roundf(c.size*.55f):0,gap=roundf(c.size*(c.style==CHAT_CARDS?.32f:.06f));
     float y=c.height-pad,entering=0;bool full=false;chat->shown=0;

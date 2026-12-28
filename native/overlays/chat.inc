@@ -25,7 +25,7 @@ struct overlay_chat {
     chat_row panel;
     gs_texture_t *trash[CHAT_TRASH];
     unsigned trash_count;
-    uint64_t stamp;
+    uint64_t stamp, newest;     /* highest id ever placed: older ones never return */
 };
 static bool overlay_chat_parse(NSDictionary *d,overlay_chat_config *c) {
     if (![d isKindOfClass:[NSDictionary class]]) return false;
@@ -54,7 +54,7 @@ static void overlay_chat_remove_locked(struct overlay_chat *chat,unsigned index)
 static void overlay_chat_reset_locked(struct overlay_chat *chat) {
     while (chat->count) overlay_chat_remove_locked(chat,chat->count-1);
     overlay_chat_retire_locked(chat,&chat->panel);
-    chat->shown=0;chat->stamp=0;
+    chat->shown=0;chat->stamp=0;chat->newest=0;
 }
 static void overlay_chat_destroy(struct overlay_chat *chat) {
     if (!chat) return;

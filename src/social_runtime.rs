@@ -68,6 +68,9 @@ impl Production {
             _ => None,
         })
     }
+    pub fn social_alert_preference(&self, kind: alerts::Kind) -> &alerts::Preference {
+        &self.social.settings.alerts[&kind]
+    }
     fn is_alert_source(&self, id: &str) -> bool {
         self.graph().sources.iter().any(|source| {
             source.id == id
@@ -85,8 +88,8 @@ impl Production {
             .filter_map(|s| match &s.overlay {
                 Some(Definition::Chat { chat }) => {
                     Some(json!({"source_id":s.id,"name":s.name,"style":chat.style,
-                    "shown":social.visible(chat.max_messages, chat.lifetime_seconds, now).len(),
-                    "native_messages":self.engine.chat_messages(&s.id)}))
+                    "available":social.visible(chat.max_messages, chat.lifetime_seconds, now).len(),
+                    "on_screen":self.engine.chat_shown(&s.id)}))
                 }
                 _ => None,
             })
@@ -452,8 +455,7 @@ impl Production {
                 self.social.last_failure = None;
             }
             SocialCommand::DeactivateSocialAlerts => {
-                self.social.queue.clear();
-                self.social.rules_pending = false;
+                // First the rules: a refusal must leave the queue as it was.
                 if let Some(parts) = self.show_control_parts() {
                     let parts = alerts::merge(Some(parts), vec![], "");
                     if alerts::owns_deck(&parts.deck) && parts.config.rules.is_empty() {
@@ -463,6 +465,8 @@ impl Production {
                     }
                     .map_err(|e| anyhow::anyhow!("{}: {}", e.code, e.message))?;
                 }
+                self.social.queue.clear();
+                self.social.rules_pending = false;
             }
             SocialCommand::TestSocialEvent { event } => {
                 let id = self.social.next_id;

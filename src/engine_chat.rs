@@ -5,7 +5,12 @@ use std::ffi::{CString, c_char, c_void};
 unsafe extern "C" {
     fn motive_chat_update(engine: *mut c_void, source: *const c_char, json: *const c_char) -> bool;
     fn motive_chat_stamp(engine: *mut c_void, source: *const c_char) -> u64;
-    fn motive_chat_count(engine: *mut c_void, source: *const c_char) -> u32;
+    fn motive_chat_shown(
+        engine: *mut c_void,
+        source: *const c_char,
+        ids: *mut u64,
+        capacity: u32,
+    ) -> u32;
 }
 impl Engine {
     /// Live content only: the definition, the graph and its revision stay put.
@@ -21,9 +26,20 @@ impl Engine {
         let source = CString::new(source).ok()?;
         Some(unsafe { motive_chat_stamp(self.raw, source.as_ptr()) }).filter(|stamp| *stamp > 0)
     }
-    pub fn chat_messages(&self, source: &str) -> u32 {
-        CString::new(source).map_or(0, |source| unsafe {
-            motive_chat_count(self.raw, source.as_ptr())
-        })
+    /// Message ids on screen, top to bottom.
+    pub fn chat_shown(&self, source: &str) -> Vec<u64> {
+        let Ok(source) = CString::new(source) else {
+            return vec![];
+        };
+        let mut ids = [0; 20];
+        let count = unsafe {
+            motive_chat_shown(
+                self.raw,
+                source.as_ptr(),
+                ids.as_mut_ptr(),
+                ids.len() as u32,
+            )
+        };
+        ids[..count as usize].to_vec()
     }
 }

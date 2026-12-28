@@ -203,7 +203,7 @@ pub fn rules(preferences: &Preferences, source_id: &str) -> Vec<Rule> {
 }
 /// The same configuration with our rules replaced. Every other rule, button
 /// and variable stays as the person left it.
-pub fn merge(
+pub(in crate::core) fn merge(
     current: Option<ConfigurationParts>,
     social: Vec<Rule>,
     source_id: &str,

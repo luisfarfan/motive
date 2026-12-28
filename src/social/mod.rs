@@ -311,31 +311,31 @@ impl State {
 pub fn explain(code: &str) -> &'static str {
     match code {
         "CONNECT_TOKEN_MISSING" => {
-            "Falta registrar MOTIVE en MOTIVE Connect. Es un paso tuyo, en su línea de comandos."
+            "Falta registrar Motive en MOTIVE Connect. Es un paso tuyo, en su línea de comandos."
         }
         "CONNECT_TOKEN_UNSAFE" => {
-            "El archivo del permiso debe ser tuyo, normal y privado (0600). MOTIVE no lo usa así."
+            "El archivo del permiso debe ser tuyo, normal y privado (0600). Motive no lo usa así."
         }
-        "CONNECT_ABSENT" => "MOTIVE Connect no está en marcha. MOTIVE se conectará cuando lo esté.",
-        "CONNECT_CLOSED" => "MOTIVE Connect se cerró. MOTIVE vuelve a intentarlo.",
-        "CONNECT_TIMEOUT" => "MOTIVE Connect dejó de responder. MOTIVE vuelve a intentarlo.",
+        "CONNECT_ABSENT" => "MOTIVE Connect no está en marcha. Motive se conectará cuando lo esté.",
+        "CONNECT_CLOSED" => "MOTIVE Connect se cerró. Motive vuelve a intentarlo.",
+        "CONNECT_TIMEOUT" => "MOTIVE Connect dejó de responder. Motive vuelve a intentarlo.",
         "CONNECT_SOCKET_UNSAFE" => {
-            "El canal local de MOTIVE Connect no es privado o es de otro usuario. MOTIVE no envía su permiso."
+            "El canal local de MOTIVE Connect no es privado o es de otro usuario. Motive no envía su permiso."
         }
         "CONNECT_UNAUTHORIZED" => {
-            "MOTIVE Connect no reconoce el permiso. Vuelve a registrar MOTIVE o renueva su permiso allí."
+            "MOTIVE Connect no reconoce el permiso. Vuelve a registrar Motive o renueva su permiso allí."
         }
-        "CONNECT_REVOKED" => "Se retiró el permiso de MOTIVE en MOTIVE Connect.",
+        "CONNECT_REVOKED" => "Se retiró el permiso de Motive en MOTIVE Connect.",
         "CONNECT_ROLE" => {
-            "El archivo contiene un permiso de administrador o de agente. MOTIVE solo acepta uno de consumidor."
+            "El archivo contiene un permiso de administrador o de agente. Motive solo acepta uno de consumidor."
         }
         "CONNECT_VERSION" => "Esta versión de MOTIVE Connect usa otro protocolo. Actualiza ambos.",
         "CONNECT_REFUSED" => "MOTIVE Connect rechazó la suscripción.",
-        "CONNECT_PROTOCOL" => "MOTIVE Connect envió datos que MOTIVE no entiende.",
+        "CONNECT_PROTOCOL" => "MOTIVE Connect envió datos que Motive no entiende.",
         "SOCIAL_SETTINGS_INVALID" | "SOCIAL_SETTINGS_UNREADABLE" => {
             "No se pudieron leer los ajustes guardados. Se usan los de fábrica; el archivo no se cambia hasta que guardes otros."
         }
-        "SOCIAL_STORAGE" => "No se pudieron guardar los ajustes en la carpeta privada de MOTIVE.",
+        "SOCIAL_STORAGE" => "No se pudieron guardar los ajustes en la carpeta privada de Motive.",
         "ALERT_SOURCE_INVALID" => "Elige una fuente de tipo alerta.",
         "CHAT_SOURCE_INVALID" => "Elige una fuente de tipo chat.",
         "ALERT_NOT_ON_SCENE" => {
@@ -358,7 +358,9 @@ pub fn explain(code: &str) -> &'static str {
         "SHOW_CONTROL_BINDINGS_CHANGED" => {
             "Cambiaron fuentes o capas de la producción. Revisa Live Deck y vuelve a activar las alertas."
         }
-        "SHOW_CONTROL_BUSY" => "Hay una acción en curso. Se aplicará cuando termine.",
+        "SHOW_CONTROL_BUSY" => {
+            "Hay una acción en curso. Espera a que termine y vuelve a intentarlo."
+        }
         "SHOW_CONTROL_RECOVERY_REQUIRED" => {
             "Live Deck no pudo registrar una acción y necesita recuperación."
         }

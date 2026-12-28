@@ -97,12 +97,13 @@ impl Chat {
         Ok(())
     }
 }
-/// Beside the picture in 16:9; over its lower part, larger, in 9:16. Both keep
+/// Beside the picture in 16:9; larger in 9:16, above the space where phone
+/// apps draw their own controls. Both keep
 /// the preset's 4:5 proportion, so nothing is letterboxed.
 pub fn layouts(order: u32) -> Layouts {
     Layouts {
         horizontal: Transform::rect(656., 150., 280., 350., order),
-        vertical: Transform::rect(24., 440., 384., 480., order),
+        vertical: Transform::rect(24., 356., 384., 480., order),
     }
 }
 /// Top centre in 16:9; below the platform's own top bar in 9:16.

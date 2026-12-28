@@ -30,6 +30,8 @@ pub mod output;
 mod output_runtime;
 #[path = "overlays/mod.rs"]
 pub mod overlays;
+#[path = "process_activity.rs"]
+pub mod process_activity;
 #[path = "show_control.rs"]
 pub mod show_control;
 #[path = "social/mod.rs"]
@@ -433,6 +435,7 @@ pub struct Production {
     pub shutdown_requested: bool,
     shutdown_pending: bool,
     pub test_window_request: Option<bool>,
+    process_activity: process_activity::ProcessActivity,
     transition: TransitionConfig,
     observed_transition: Option<(u64, TransitionPhase)>,
     capture_fallback_attempted: bool,
@@ -484,6 +487,7 @@ impl Production {
             shutdown_requested: false,
             shutdown_pending: false,
             test_window_request: None,
+            process_activity: Default::default(),
             transition: TransitionConfig::default(),
             observed_transition: None,
             capture_fallback_attempted: false,
@@ -532,7 +536,7 @@ impl Production {
             "transition_configuration":self.transition,"transition":self.engine.scene_state(),
             "output_lifecycle":{"native_busy":outputs.busy() || self.replay().busy() || self.multistream_busy(),"cancel_requested":OutputTarget::ALL.iter().any(|t|outputs.get(*t).cancel_requested && outputs.get(*t).native_busy),"cancel_deferred":OutputTarget::ALL.iter().any(|t|outputs.get(*t).cancel_deferred),"shutdown_pending":self.shutdown_pending,"shutdown_requested":self.shutdown_requested,"recordings_busy":self.recordings.busy()},
             "output_failure":legacy.and_then(|slot|slot.failure.as_ref()),"output_path":legacy.and_then(|slot|slot.path.as_ref()),
-            "output_contract_version":1,"outputs":self.outputs_status(&outputs),
+            "output_contract_version":1,"outputs":self.outputs_status(&outputs),"process_activity":self.process_activity,
             "last_action":self.last_action,"libobs":self.engine.version(),"width":self.engine.width,"height":self.engine.height,"fps":self.engine.fps,"video":self.video_status(),"stats":stats})
     }
 
@@ -825,6 +829,7 @@ impl Production {
             self.awaiting_recovery.remove(&id);
         }
         self.poll_studio_extras();
+        self.note_process_activity();
     }
     /// One attempt initially; only an explicit healthy return from the safe
     /// scene can grant another. Polling/health recovery alone never rearms it.

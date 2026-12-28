@@ -176,7 +176,12 @@ mod tests {
                 .keys()
                 .cloned()
                 .collect::<Vec<_>>();
-            let mut actual = wire.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+            let mut actual = wire
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>();
             declared.sort();
             actual.sort();
             assert_eq!(declared, actual, "{kind:?}");
@@ -199,7 +204,10 @@ mod tests {
         assert_eq!(available("crop"), true);
         assert_eq!(available("blur"), true);
         assert_eq!(available("chroma_key"), false);
-        assert_eq!(capabilities(&json!({"available":false}))["module_loaded"], false);
+        assert_eq!(
+            capabilities(&json!({"available":false}))["module_loaded"],
+            false
+        );
         assert_eq!(report["bundled_luts"].as_array().unwrap().len(), 7);
     }
 }

@@ -60,9 +60,11 @@ impl Production {
         let mut native = vec![];
         for filter in chain {
             let path = self.filter_path(&filter.settings)?;
-            native.push(json!({"id":filter.id,"type":filter.settings.kind().native_id(),
+            native.push(
+                json!({"id":filter.id,"type":filter.settings.kind().native_id(),
                 "enabled":filter.enabled,
-                "settings":filter.settings.native_settings(path.as_deref(), canvas).to_string()}));
+                "settings":filter.settings.native_settings(path.as_deref(), canvas).to_string()}),
+            );
         }
         Ok(Value::Array(native))
     }

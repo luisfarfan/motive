@@ -313,8 +313,14 @@ impl Sampling {
 pub enum ScaleTarget {
     /// The canvas base resolution at the time the chain is applied.
     Canvas,
-    Size { width: u32, height: u32 },
-    AspectRatio { width: u32, height: u32 },
+    Size {
+        width: u32,
+        height: u32,
+    },
+    AspectRatio {
+        width: u32,
+        height: u32,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -1406,7 +1412,10 @@ mod tests {
         }
         .native_settings(None, (960, 540));
         assert_eq!(crop["relative"], false);
-        assert_eq!((crop["cx"].as_u64(), crop["cy"].as_u64()), (Some(300), Some(200)));
+        assert_eq!(
+            (crop["cx"].as_u64(), crop["cy"].as_u64()),
+            (Some(300), Some(200))
+        );
     }
 
     #[test]

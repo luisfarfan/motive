@@ -79,7 +79,12 @@ pub(super) fn sanitize_cube(bytes: &[u8]) -> anyhow::Result<(Asset, Vec<u8>)> {
             }
             // libobs ignores input ranges; accepting them would silently
             // render a different grade than the file describes.
-            keyword if keyword.bytes().next().is_some_and(|b| b.is_ascii_alphabetic()) => {
+            keyword
+                if keyword
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphabetic()) =>
+            {
                 bail!("ASSET_LUT_UNSUPPORTED: keyword {keyword}")
             }
             _ => {
@@ -153,7 +158,10 @@ mod tests {
     #[test]
     fn cube_is_parsed_strictly_and_stored_canonically() {
         let (asset, canonical) = sanitize_cube(identity(4).as_bytes()).unwrap();
-        assert_eq!((asset.kind, asset.width, asset.height), (AssetKind::Lut, 4, 3));
+        assert_eq!(
+            (asset.kind, asset.width, asset.height),
+            (AssetKind::Lut, 4, 3)
+        );
         let text = String::from_utf8(canonical.clone()).unwrap();
         assert!(text.starts_with("LUT_3D_SIZE 4\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n0 0 0\n"));
         assert_eq!(text.lines().count(), 3 + 64);
@@ -166,7 +174,11 @@ mod tests {
         let one = "LUT_1D_SIZE 3\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 2 2 2\n0 0 0\n0.5 0.5 0.5\n1 1 1\n";
         let (asset, canonical) = sanitize_cube(one.as_bytes()).unwrap();
         assert_eq!((asset.width, asset.height), (3, 1));
-        assert!(String::from_utf8(canonical).unwrap().contains("DOMAIN_MAX 2 2 2"));
+        assert!(
+            String::from_utf8(canonical)
+                .unwrap()
+                .contains("DOMAIN_MAX 2 2 2")
+        );
     }
 
     #[test]
@@ -178,7 +190,10 @@ mod tests {
             std::fs::write(fixture.0.join("imports").join(name), identity(3)).unwrap();
         }
         let asset = catalog.import("picked-1-2").unwrap();
-        assert_eq!((asset.kind, asset.width, asset.height), (AssetKind::Lut, 3, 3));
+        assert_eq!(
+            (asset.kind, asset.width, asset.height),
+            (AssetKind::Lut, 3, 3)
+        );
         assert_eq!(catalog.import("grade.cube").unwrap(), asset);
         let path = catalog.resolve(&asset.id).unwrap();
         assert_eq!(path.extension().unwrap(), "cube");
@@ -201,17 +216,32 @@ mod tests {
         for (name, text) in [
             ("missing size", "0 0 0\n1 1 1\n".to_owned()),
             ("both sizes", format!("LUT_1D_SIZE 8\n{valid}")),
-            ("row shortfall", valid.replacen("1.000000 1.000000 1.000000", "", 1)),
+            (
+                "row shortfall",
+                valid.replacen("1.000000 1.000000 1.000000", "", 1),
+            ),
             ("extra row", format!("{valid}0 0 0\n")),
-            ("four fields", valid.replacen("0.000000 0.000000 0.000000", "0 0 0 0", 1)),
-            ("nan", valid.replacen("0.000000 0.000000 0.000000", "nan 0 0", 1)),
-            ("infinite", valid.replacen("0.000000 0.000000 0.000000", "inf 0 0", 1)),
+            (
+                "four fields",
+                valid.replacen("0.000000 0.000000 0.000000", "0 0 0 0", 1),
+            ),
+            (
+                "nan",
+                valid.replacen("0.000000 0.000000 0.000000", "nan 0 0", 1),
+            ),
+            (
+                "infinite",
+                valid.replacen("0.000000 0.000000 0.000000", "inf 0 0", 1),
+            ),
             ("size too large", "LUT_3D_SIZE 66\n".to_owned()),
             ("size too small", "LUT_3D_SIZE 1\n0 0 0\n".to_owned()),
             ("input range", format!("LUT_3D_INPUT_RANGE 0 1\n{valid}")),
             ("unknown keyword", format!("EXEC /bin/sh\n{valid}")),
             ("metadata after data", format!("{valid}DOMAIN_MAX 2 2 2\n")),
-            ("inverted domain", format!("DOMAIN_MIN 1 1 1\nDOMAIN_MAX 0 0 0\n{valid}")),
+            (
+                "inverted domain",
+                format!("DOMAIN_MIN 1 1 1\nDOMAIN_MAX 0 0 0\n{valid}"),
+            ),
             ("non ascii", format!("# ñ\n{valid}")),
         ] {
             assert!(sanitize_cube(text.as_bytes()).is_err(), "{name}");

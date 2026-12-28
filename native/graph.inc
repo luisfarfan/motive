@@ -207,7 +207,10 @@ static const char *visual_health(visual_source *s) {
         if (now-s->active_since>4000000000ULL && (!seen || now-seen>3000000000ULL)) return "CAMERA_STALLED";
         if (!seen) return "CAPTURE_NOT_READY";
     }
-    return obs_source_get_width(s->source) && obs_source_get_height(s->source) ? "":"CAPTURE_NOT_READY";
+    // Ready means the source itself has a picture: its own size, before its
+    // filters. Crop and scale report 0 until their first video tick, and a
+    // health check right after one is added must not end a recording.
+    return obs_source_get_base_width(s->source) && obs_source_get_base_height(s->source) ? "":"CAPTURE_NOT_READY";
 }
 #include "scene-switch.inc"
 static void graph_release(motive_engine *e) {

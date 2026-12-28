@@ -10,6 +10,9 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "destination_group.rs"]
+pub mod group;
+
 const MAX_DESTINATIONS: usize = 16;
 const MAX_STORE_BYTES: usize = 128 * 1024;
 const MAX_RECONCILIATIONS: usize = 64;

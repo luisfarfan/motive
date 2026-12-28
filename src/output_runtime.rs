@@ -64,6 +64,7 @@ impl Production {
                 self.engine.stop_output_target(target);
             }
         }
+        self.poll_multistream();
     }
 
     pub(super) fn legacy_start_guard(&self) -> anyhow::Result<()> {
@@ -201,6 +202,7 @@ impl Production {
             self.outputs.get_mut(target).request_cancel();
         }
         self.engine.stop_output();
+        self.cancel_multistream();
     }
 
     pub(super) fn recover_target(&mut self, target: OutputTarget) -> anyhow::Result<()> {

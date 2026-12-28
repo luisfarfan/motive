@@ -45,6 +45,8 @@ pub struct Studio {
     deck_ui: show_control::DeckUi,
     studio_view: studio_mode::StudioView,
     filters_ui: filters::FiltersUi,
+    multistream_inspected: bool,
+    multistream_first: bool,
     #[cfg(feature = "ui-profiler")]
     ui_profile: Option<profiling::Profile>,
 }
@@ -192,6 +194,8 @@ impl Studio {
             deck_ui: show_control::DeckUi::default(),
             studio_view: studio_mode::StudioView::default(),
             filters_ui: filters::FiltersUi::default(),
+            multistream_inspected: false,
+            multistream_first: false,
             #[cfg(feature = "ui-profiler")]
             ui_profile: profiling::Profile::new(window),
         }
@@ -272,6 +276,7 @@ mod formats;
 mod forms;
 mod hotkeys;
 mod lifecycle;
+mod multistream;
 mod outputs;
 #[cfg(feature = "ui-profiler")]
 mod profiling;

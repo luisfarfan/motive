@@ -112,6 +112,7 @@ impl Studio {
         self.production.shutdown_requested
             || status["output_lifecycle"]["shutdown_pending"] == true
             || status["outputs"]["streaming"]["native_busy"] == true
+            || self.production.multistream_busy()
             || self.production.destinations_status()["credential_busy"] == true
     }
 

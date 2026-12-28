@@ -10,6 +10,8 @@ mod chat;
 mod extras;
 #[path = "engine_probe.rs"]
 mod probe;
+#[path = "multistream/engine.rs"]
+pub mod multistream;
 
 unsafe extern "C" {
     fn motive_create(

@@ -170,6 +170,7 @@ pub fn send(command: Value, origin: &str) -> Value {
     // Assemble one complete frame before connecting. Never retry a mutation:
     // the core may already have applied it when a response is lost.
     let query = crate::core::overlays::protocol::is_query(command["op"].as_str().unwrap_or(""))
+        || crate::core::studio_extras::is_query(command["op"].as_str().unwrap_or(""))
         || matches!(
             command["op"].as_str(),
             Some(
@@ -716,6 +717,7 @@ pub fn tools() -> Vec<Value> {
         result.push(tool(op, description, properties, &required, false));
     }
     result.extend(crate::core::overlays::protocol::tools());
+    result.extend(crate::core::studio_extras::tools());
     result.extend([
         tool("memory_diagnostics", "Diagnóstico de memoria del propio proceso, solo bajo demanda; no inspecciona otras aplicaciones.", json!({}), &[], true),
         tool("creator_packs", "Estado compartido del plan e instalación local de Creator Packs. No instala ni descarga contenido.", json!({}), &[], true),

@@ -69,6 +69,8 @@ typedef struct {
     atomic_uint_fast64_t busy_drops;
     atomic_uint_fast64_t preview_copies;
     output_slot outputs[2];
+    struct studio_preview *studio_preview;
+    struct replay_buffer *replay;
     unsigned last_output;
     bool rtmp_loaded,vt_loaded;
     char vt_h264_id[512],vt_unavailable_reason[128];
@@ -269,6 +271,7 @@ uint64_t motive_busy_drops(motive_engine *e) { return atomic_load(&e->busy_drops
 #include "output-slots.inc"
 #include "output-formats.inc"
 #include "encoding.inc"
+#include "replay-buffer.inc"
 
 /* Config changes are owner-only and require quiescent output workers. Reserve
  * before mutation; OBS reset can destroy video before returning failure. */
@@ -285,7 +288,7 @@ bool motive_configure_video(motive_engine *e,uint32_t width,uint32_t height,uint
     if ((size_t)width>SIZE_MAX/height/4) {snprintf(e->error,sizeof(e->error),"VIDEO_BUFFER_ALLOCATION_FAILED");return false;}
     uint8_t *next=calloc((size_t)width*height,4);
     if (!next) {snprintf(e->error,sizeof(e->error),"VIDEO_BUFFER_ALLOCATION_FAILED");return false;}
-    release_outputs(e);
+    release_outputs(e);replay_destroy(e);
     if (e->preview_connected) {obs_remove_raw_video_callback(receive_frame,e);e->preview_connected=false;}
     uint32_t oldw=e->width,oldh=e->height,oldfps=e->fps;
     e->video_ready=false;e->width=width;e->height=height;e->fps=fps;
@@ -428,6 +431,7 @@ void motive_free(char *value) { free(value); }
 #include "overlays/animation.inc"
 #include "graph.inc"
 #include "overlays/integration.inc"
+#include "studio-preview.inc"
 void motive_request_permission(int kind) {
     if (kind==0) CGRequestScreenCaptureAccess();
     else [AVCaptureDevice requestAccessForMediaType:kind==1 ? AVMediaTypeAudio:AVMediaTypeVideo completionHandler:^(BOOL granted) { (void)granted; }];
@@ -445,9 +449,10 @@ void motive_destroy(motive_engine *e) {
         // join a network handshake on the UI thread. Process exit reclaims it.
         return;
     }
-    release_outputs(e);
+    release_outputs(e);replay_destroy(e);
     if (e->preview_connected) obs_remove_raw_video_callback(receive_frame,e);
     if (obs_initialized()) {
+        studio_preview_stop(e);
         obs_set_output_source(0,NULL);
         audio_mix_stop(e);
         overlay_animator_destroy(e->animations);e->animations=NULL;

@@ -3,7 +3,8 @@ impl Studio {
     pub(super) fn scenes(&self, rail: f32, status: &Value, cx: &mut Context<Self>) -> Div {
         let p = Palette::new(self.dark);
         let graph = self.production.graph();
-        let active = graph.active_scene.clone();
+        let active = self.production.editing_scene().to_owned();
+        let studio = self.production.studio_mode_enabled();
         let live = crate::core::output::OutputTarget::ALL
             .iter()
             .any(|target| status["outputs"][target.name()]["phase"] == "active");
@@ -42,6 +43,8 @@ impl Studio {
                     .gap(px(4.))
                     .children(graph.scenes.iter().enumerate().map(|(i, s)| {
                         let selected = s.id == active;
+                        let program = s.id == graph.active_scene;
+                        let shown = selected || program;
                         let id = s.id.clone();
                         let tw = rail - 48.;
                         let th = tw * 9. / 16.;
@@ -58,13 +61,8 @@ impl Studio {
                                 let id = id.clone();
                                 move |v, e: &KeyDownEvent, _, cx| {
                                     if matches!(e.keystroke.key.as_str(), "enter" | "space") {
-                                        v.command(
-                                            Command::SelectScene {
-                                                scene_id: id.clone(),
-                                            },
-                                            "UI",
-                                            cx,
-                                        );
+                                        let choose = v.choose_scene(&id);
+                                        v.command(choose, "UI", cx);
                                         v.selected_layer = None;
                                         cx.stop_propagation();
                                     }
@@ -75,13 +73,8 @@ impl Studio {
                             .cursor_pointer()
                             .hover(|d| d.bg(p.selected))
                             .on_click(cx.listener(move |v, _, _, cx| {
-                                let r = v.command(
-                                    Command::SelectScene {
-                                        scene_id: id.clone(),
-                                    },
-                                    "UI",
-                                    cx,
-                                );
+                                let choose = v.choose_scene(&id);
+                                let r = v.command(choose, "UI", cx);
                                 if r["ok"] == true {
                                     v.selected_layer = None;
                                 }
@@ -97,20 +90,22 @@ impl Studio {
                                     .overflow_hidden()
                                     .bg(rgb(0x0e0f12))
                                     .border_1()
-                                    .border_color(if selected {
-                                        if live { p.live } else { p.ink }
+                                    .border_color(if program && live {
+                                        p.live
+                                    } else if selected {
+                                        p.ink
                                     } else {
                                         p.line
                                     })
-                                    .when(selected, |d| {
-                                        d.children(self.frame.clone().map(|f| {
+                                    .when(shown, |d| {
+                                        d.children(self.scene_frame(program).map(|f| {
                                             img(f)
                                                 .w(px(tw))
                                                 .h(px(th))
                                                 .object_fit(ObjectFit::Contain)
                                         }))
                                     })
-                                    .when(!selected, |d| {
+                                    .when(!shown, |d| {
                                         d.child(
                                             col()
                                                 .items_center()
@@ -125,9 +120,16 @@ impl Studio {
                                 row()
                                     .pt(px(7.))
                                     .child(div().flex_1().child(s.name.clone()))
-                                    .when(selected, |d| {
+                                    .when(studio && selected, |d| {
+                                        d.child(label("Vista previa", p.secondary))
+                                    })
+                                    .when(program, |d| {
                                         d.child(label(
-                                            if live { "● En salida" } else { "Actual" },
+                                            match (live, studio) {
+                                                (true, _) => "● En salida",
+                                                (false, true) => "Programa",
+                                                (false, false) => "Actual",
+                                            },
                                             if live { p.live } else { p.secondary },
                                         ))
                                     })

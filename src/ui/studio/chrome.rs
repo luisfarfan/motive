@@ -92,6 +92,9 @@ impl Studio {
                 .when(panel == Panel::Destinations, |button| {
                     button.accessibility_label("Destinos aprobados")
                 })
+                .when(panel == Panel::Hotkeys, |button| {
+                    button.accessibility_label("Atajos globales")
+                })
                 .when(panel == Panel::LiveDeck, |button| {
                     button.accessibility_label("Live Deck de producción")
                 })
@@ -105,6 +108,7 @@ impl Studio {
                     "recordings" => "Biblioteca de grabaciones",
                     "destinations" => "Destinos aprobados",
                     "live-deck" => "Live Deck de producción",
+                    "hotkeys" => "Atajos globales",
                     _ => text,
                 }),
             None,
@@ -168,6 +172,7 @@ impl Studio {
                             })),
                     )
                     .child(self.panel_button(Panel::Settings, "", IconName::Settings, cx))
+                    .child(self.panel_button(Panel::Hotkeys, "", IconName::Keyboard, cx))
                     .child(self.panel_button(Panel::Profiles, "", IconName::SlidersHorizontal, cx))
                     .child(self.panel_button(Panel::Recordings, "", IconName::FolderOpen, cx))
                     .child(self.panel_button(Panel::Destinations, "", IconName::Globe, cx))
@@ -175,6 +180,7 @@ impl Studio {
                     .child(self.panel_button(Panel::Agent, "MCP", IconName::Circle, cx))
                     .child(self.output_control(status, OutputTarget::Recording, true, cx))
                     .child(self.output_control(status, OutputTarget::Streaming, true, cx))
+                    .children(self.replay_save_control(status, cx))
                     .child(self.panel_button(Panel::Output, "Salidas", IconName::ChevronDown, cx)),
             )
     }

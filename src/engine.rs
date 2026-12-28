@@ -4,6 +4,9 @@ use std::{
     rc::Rc,
 };
 
+#[path = "engine_extras.rs"]
+mod extras;
+
 unsafe extern "C" {
     fn motive_create(
         base: *const c_char,
@@ -448,6 +451,8 @@ impl Engine {
         variant: crate::core::Variant,
     ) -> anyhow::Result<()> {
         video.validate()?;
+        // The studio view follows the canvas; the next poll restores it.
+        self.show_studio_preview(None)?;
         let (width, height) = video.dimensions(variant);
         self.checked(unsafe { motive_configure_video(self.raw, width, height, video.fps) })?;
         let actual = self.video_info();

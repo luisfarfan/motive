@@ -39,6 +39,7 @@ pub struct Studio {
     recordings: recordings::RecordingsUi,
     destinations_ui: destinations::DestinationsUi,
     deck_ui: show_control::DeckUi,
+    studio_view: studio_mode::StudioView,
     #[cfg(feature = "ui-profiler")]
     ui_profile: Option<profiling::Profile>,
 }
@@ -98,6 +99,7 @@ impl Studio {
                         // The scheduler runs once per owner heartbeat, never
                         // recursively from apply() or health polling.
                         view.production.poll_show_control();
+                        view.poll_hotkeys(cx);
                         if view.poll_lifecycle(cx) {
                             return;
                         }
@@ -135,6 +137,7 @@ impl Studio {
                                 cx.drop_image(old, None);
                             }
                         }
+                        view.refresh_studio_view(cx);
                         #[cfg(feature = "ui-profiler")]
                         if let (Some(profile), Some(start)) =
                             (view.ui_profile.as_mut(), profile_start)
@@ -171,6 +174,7 @@ impl Studio {
             recordings: recordings::RecordingsUi::default(),
             destinations_ui,
             deck_ui: show_control::DeckUi::default(),
+            studio_view: studio_mode::StudioView::default(),
             #[cfg(feature = "ui-profiler")]
             ui_profile: profiling::Profile::new(window),
         }
@@ -245,13 +249,16 @@ mod creator_packs;
 mod destinations;
 mod formats;
 mod forms;
+mod hotkeys;
 mod lifecycle;
 mod outputs;
 #[cfg(feature = "ui-profiler")]
 mod profiling;
 mod recordings;
+mod replay;
 mod show_control;
 mod transitions;
+mod studio_mode;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Panel {
@@ -268,6 +275,7 @@ enum Panel {
     Recordings,
     Destinations,
     LiveDeck,
+    Hotkeys,
 }
 impl Panel {
     fn id(self) -> &'static str {
@@ -285,6 +293,7 @@ impl Panel {
             Self::Recordings => "recordings",
             Self::Destinations => "destinations",
             Self::LiveDeck => "live-deck",
+            Self::Hotkeys => "hotkeys",
         }
     }
 }

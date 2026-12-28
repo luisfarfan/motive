@@ -151,12 +151,15 @@ impl Studio {
             return body;
         };
         let graph = self.production.graph();
-        let layer = graph.scene(&graph.active_scene).ok().and_then(|s| {
-            s.layers.iter().find(|l| {
-                Some(&l.id) == self.selected_layer.as_ref()
-                    && Some(&l.source_id) == draft.source_id.as_ref()
-            })
-        });
+        let layer = graph
+            .scene(self.production.editing_scene())
+            .ok()
+            .and_then(|s| {
+                s.layers.iter().find(|l| {
+                    Some(&l.id) == self.selected_layer.as_ref()
+                        && Some(&l.source_id) == draft.source_id.as_ref()
+                })
+            });
         if layer.is_none() {
             body = body.child(label(
                 "Selecciona una capa de esta fuente en la escena activa para animarla.",
@@ -168,7 +171,8 @@ impl Studio {
         let jobs = runtime["jobs"].as_array().cloned().unwrap_or_default();
         // Keep the actual receipt and cancellation visible above the settings.
         if let Some(job) = jobs.iter().rev().find(|j| {
-            layer.is_some_and(|l| j["layer_id"] == l.id) && j["scene_id"] == graph.active_scene
+            layer.is_some_and(|l| j["layer_id"] == l.id)
+                && j["scene_id"] == self.production.editing_scene()
         }) {
             let id = job["operation_id"].as_u64().unwrap_or(0);
             body = body.child(
@@ -274,7 +278,7 @@ impl Studio {
             body = body.child(forms::field("Escala inicial · 0.1 a 2", &a.scale, p));
         }
 
-        let scene = graph.active_scene.clone();
+        let scene = self.production.editing_scene().to_owned();
         let layer_id = layer.map(|l| l.id.clone());
         let transition = self.production.status()["transition"]["phase"].clone();
 

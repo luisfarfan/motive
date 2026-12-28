@@ -86,7 +86,7 @@ impl Editor {
 impl Studio {
     fn selected_edit(&self) -> Option<Edit> {
         let g = self.production.graph();
-        let s = g.scene(&g.active_scene).ok()?;
+        let s = g.scene(self.production.editing_scene()).ok()?;
         let l = s
             .layers
             .iter()
@@ -102,7 +102,7 @@ impl Studio {
     }
     fn matches_edit(&self, e: &Edit, expected: &Transform) -> bool {
         let g = self.production.graph();
-        g.active_scene == e.scene
+        self.production.editing_scene() == e.scene
             && self.production.project.variant == e.variant
             && g.scene(&e.scene)
                 .ok()
@@ -299,7 +299,7 @@ impl Studio {
             .and_then(|e| hit_handle(&e.before, point, 8. / scale));
         if handle.is_none() {
             let g = self.production.graph();
-            let s = g.scene(&g.active_scene).unwrap();
+            let s = g.scene(self.production.editing_scene()).unwrap();
             self.selected_layer = s
                 .layers
                 .iter()
@@ -409,13 +409,8 @@ impl Studio {
             && (1..=9).contains(&index)
         {
             if let Some(s) = self.production.graph().scenes.get(index - 1) {
-                self.command(
-                    Command::SelectScene {
-                        scene_id: s.id.clone(),
-                    },
-                    "UI",
-                    cx,
-                );
+                let choose = self.choose_scene(&s.id);
+                self.command(choose, "UI", cx);
                 self.selected_layer = None;
             }
             cx.stop_propagation();

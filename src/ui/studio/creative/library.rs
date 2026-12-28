@@ -238,9 +238,8 @@ impl Studio {
                                                     OverlayCommand::InstantiateOverlayPreset {
                                                         scene_id: v
                                                             .production
-                                                            .graph()
-                                                            .active_scene
-                                                            .clone(),
+                                                            .editing_scene()
+                                                            .to_owned(),
                                                         preset: preset_kind,
                                                         parameters,
                                                     },
@@ -269,7 +268,7 @@ impl Studio {
                                                     v.selected_layer = v
                                                         .production
                                                         .graph()
-                                                        .scene(&v.production.graph().active_scene)
+                                                        .scene(v.production.editing_scene())
                                                         .ok()
                                                         .and_then(|s| {
                                                             s.layers
@@ -325,7 +324,7 @@ impl Studio {
                                         v.selected_layer = v
                                             .production
                                             .graph()
-                                            .scene(&v.production.graph().active_scene)
+                                            .scene(v.production.editing_scene())
                                             .ok()
                                             .and_then(|s| {
                                                 s.layers.iter().find(|l| l.source_id == id)
@@ -341,7 +340,7 @@ impl Studio {
                                     .on_click(cx.listener(move |v, _, w, cx| {
                                         let r = v.command(
                                             Command::AddLayer {
-                                                scene_id: v.production.graph().active_scene.clone(),
+                                                scene_id: v.production.editing_scene().to_owned(),
                                                 source_id: sid.clone(),
                                             },
                                             "UI",
@@ -351,7 +350,7 @@ impl Studio {
                                             v.selected_layer = v
                                                 .production
                                                 .graph()
-                                                .scene(&v.production.graph().active_scene)
+                                                .scene(v.production.editing_scene())
                                                 .ok()
                                                 .and_then(|s| {
                                                     s.layers

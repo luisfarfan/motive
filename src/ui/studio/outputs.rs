@@ -434,6 +434,7 @@ impl Studio {
                 .disabled(status["output_lifecycle"]["native_busy"] != true || status["output_lifecycle"]["shutdown_pending"] == true)
                 .on_click(cx.listener(|v, _, w, cx| v.confirm_command(Command::CancelAllOutputs, w, cx))))
             .children(OutputTarget::ALL.map(|target| self.output_card(&status, target, cx)))
+            .child(self.replay_card(&status, cx))
             .child(label("Comprobar valida la configuración sin abrir la conexión. Cada salida se detiene y recupera por separado.", p.muted))
             .child(self.destinations_action(cx))
             .when(!self.production.external_destination_selected(), |body| body.child(self.output_settings(cx)))

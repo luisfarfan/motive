@@ -3,7 +3,7 @@ impl Studio {
     pub(super) fn layers(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::new(self.dark);
         let graph = self.production.graph();
-        let scene = graph.scene(&graph.active_scene).unwrap();
+        let scene = graph.scene(self.production.editing_scene()).unwrap();
         let variant = self.production.project.variant;
         let health = self.production.status()["sources"].clone();
         let mut layers = scene.layers.iter().collect::<Vec<_>>();

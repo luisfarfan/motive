@@ -149,6 +149,8 @@ static void audio_trace_drain_owner(const char *reason,unsigned batches) {
     }
 }
 
+#include "caption-tap.inc"
+
 typedef struct {
     obs_source_t *source;
     pthread_t thread;
@@ -158,6 +160,9 @@ typedef struct {
     unsigned frequency;
     float amplitude;
     uint64_t gate_frames;
+    // Verification only, see speech_fixture_load.
+    float *speech;
+    uint64_t speech_frames;
 } tone_generator;
 static void *tone_run(void *param) {
     tone_generator *tone=param;
@@ -190,6 +195,7 @@ static void *tone_run(void *param) {
         // whole seconds, where an integer-hertz sine crosses zero.
         if(tone->gate_frames) for(size_t i=0;i<480;i++)
             if(((frames+i)%tone->gate_frames)>=tone->gate_frames/2)samples[i]=0;
+        if(tone->speech) for(size_t i=0;i<480;i++) samples[i]=tone->speech[(frames+i)%tone->speech_frames];
         struct obs_source_audio audio={.data={(const uint8_t *)samples,(const uint8_t *)samples},
             .frames=480,.speakers=SPEAKERS_STEREO,.format=AUDIO_FORMAT_FLOAT_PLANAR,
             .samples_per_sec=48000,.timestamp=timestamp};
@@ -212,11 +218,12 @@ static void *tone_create(obs_data_t *settings,obs_source_t *source) {
     bool pulse=obs_data_get_bool(settings,"pulse");
     tone->frequency=pulse?1000:440;tone->amplitude=pulse?0.2511886432f:0.0630957344f;
     tone->gate_frames=pulse?96000:0;
-    if(pthread_create(&tone->thread,NULL,tone_run,tone)) {free(tone);return NULL;}
+    if(pulse)tone->speech=speech_fixture_load(&tone->speech_frames);
+    if(pthread_create(&tone->thread,NULL,tone_run,tone)) {free(tone->speech);free(tone);return NULL;}
     return tone;
 }
 static void tone_destroy(void *data) {
-    tone_generator *tone=data;atomic_store(&tone->stop,true);pthread_join(tone->thread,NULL);free(tone);
+    tone_generator *tone=data;atomic_store(&tone->stop,true);pthread_join(tone->thread,NULL);free(tone->speech);free(tone);
 }
 static struct obs_source_info tone_info={.id="motive_audio_tone",.type=OBS_SOURCE_TYPE_INPUT,
     .output_flags=OBS_SOURCE_AUDIO,.get_name=tone_name,.create=tone_create,.destroy=tone_destroy};
@@ -265,6 +272,7 @@ static void audio_flow(void *param,obs_source_t *source,const struct audio_data 
     if(!data || !data->frames)return;
     audio_input *input=param;audio_metrics *m=&input->metrics;
     audio_sync_step(input,source);
+    caption_tap_push(input->id,source,data,muted);
     bool tracing=atomic_load_explicit(&audio_trace.capturing,memory_order_relaxed);
     uint64_t seen=tracing?os_gettime_ns():0,offset;
     char trace_id[64]={0};

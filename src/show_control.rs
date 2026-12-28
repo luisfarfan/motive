@@ -825,6 +825,7 @@ impl Production {
     /// command application. Inner post-command health polls must never run rules.
     pub fn poll_show_control(&mut self) {
         self.poll_social();
+        self.poll_captions();
         let Some(mut state) = self.show_control.take() else {
             return;
         };

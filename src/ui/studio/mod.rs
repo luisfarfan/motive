@@ -42,6 +42,8 @@ pub struct Studio {
     destinations_ui: destinations::DestinationsUi,
     connectors_ui: connectors::ConnectorsUi,
     social_ui: social::SocialUi,
+    /// Debug builds only, see `open_captions_on_launch`.
+    captions_launched: bool,
     deck_ui: show_control::DeckUi,
     studio_view: studio_mode::StudioView,
     filters_ui: filters::FiltersUi,
@@ -191,6 +193,7 @@ impl Studio {
             destinations_ui,
             connectors_ui,
             social_ui,
+            captions_launched: false,
             deck_ui: show_control::DeckUi::default(),
             studio_view: studio_mode::StudioView::default(),
             filters_ui: filters::FiltersUi::default(),
@@ -282,6 +285,7 @@ mod outputs;
 mod profiling;
 mod recordings;
 mod replay;
+mod captions;
 mod social;
 mod show_control;
 mod transitions;
@@ -305,6 +309,7 @@ enum Panel {
     Hotkeys,
     Connectors,
     Social,
+    Captions,
 }
 impl Panel {
     fn id(self) -> &'static str {
@@ -325,6 +330,7 @@ impl Panel {
             Self::Hotkeys => "hotkeys",
             Self::Connectors => "connectors",
             Self::Social => "social",
+            Self::Captions => "captions",
         }
     }
 }

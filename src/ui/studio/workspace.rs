@@ -12,6 +12,7 @@ impl Render for Studio {
         self.sync_filter_controls(window, cx);
         self.open_social_on_launch(window, cx);
         self.inspect_multistream_on_launch(window, cx);
+        self.open_captions_on_launch(cx);
         let bounds = window.viewport_size();
         let width = f32::from(bounds.width);
         let height = f32::from(bounds.height);

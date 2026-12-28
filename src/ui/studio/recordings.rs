@@ -102,6 +102,15 @@ impl Studio {
                                         .rounded(px(4.))
                                         .bg(p.sunken),
                                 )
+                            })
+                            .when(!recording.captions.is_empty(), |row| {
+                                row.child(
+                                    label("Subtítulos", p.ready)
+                                        .flex_none()
+                                        .px(px(6.))
+                                        .rounded(px(4.))
+                                        .bg(p.sunken),
+                                )
                             }),
                     )
                     .child(label(

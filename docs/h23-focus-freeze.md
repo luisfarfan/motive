@@ -5,19 +5,22 @@ MacBookPro18,1 (M1 Pro), macOS 26.6.2 (25G83), OBS 33.0.1.
 
 ## Resultado
 
-**CAP-01 sigue abierto. No se ha cambiado el producto.**
+**Con Stage Manager encendido, el fallo se reproduce y volver a Motive ya no lo
+provoca. CAP-01 no queda cerrado: pasar a una tercera app sigue sin cubrir.**
 
-- **El foco por sí solo no congela la captura en esta Mac.** Con Stage Manager
-  apagado, el contenido avanzó en todos los cambios de foco confirmados, con el
-  módulo original de OBS, con el de Motive y sin OBS.
-- **La suspensión nace en macOS.** Al minimizar, un cliente de ScreenCaptureKit
-  sin OBS ni Motive recibe `suspended` y deja de recibir superficies. OBS y los
-  parches de Motive no son necesarios para producirla.
-- **Qué función de macOS suspendió la ventana en H15 y H17 no está demostrado.**
-  Stage Manager es la hipótesis más fuerte (sección 4). Aquí está apagado y
-  encenderlo es un ajuste global que solo puede cambiar el propietario.
-- **Crear otro stream no recupera una ventana minimizada:** el nuevo nace
-  `suspended`. No se añade una reconexión automática que no ayudaría.
+- **Causa del fallo reproducido:** al activar una app, Stage Manager aparta las
+  ventanas de las demás. ScreenCaptureKit deja entonces de entregar el contenido
+  de la ventana capturada. Ocurre sin OBS y con los módulos `upstream` y `motive`.
+- **Arreglo:** la ventana principal de Motive puede compartir escenario con otras
+  apps (`canJoinAllApplications`). Las grabaciones con cambios de foco repetidos
+  pasan con ambos módulos.
+- **Sin cubrir:** al pasar a una app que no sea Motive, la ventana capturada se
+  aparta igual. Motive no avisa: informó `receiving` con la imagen vacía.
+- **Relación con H15/H17:** misma reacción a `join-all`, distinta forma. Allí hubo
+  `suspended` y última imagen retenida; aquí, `complete` e imagen vacía. No está
+  demostrado que sea exactamente el mismo fallo.
+- **El foco por sí solo no congela:** con Stage Manager apagado, el contenido
+  avanzó en todos los cambios de foco confirmados.
 
 ## 1. Lo ya establecido
 
@@ -109,33 +112,77 @@ hay imagen que decodificar; las tres fases de foco previas avanzaron sin saltos.
 No se ensayó la «ventana controlada» de Motive («Mi producción → Abrir ventana
 controlada»): pertenece al propio proceso y no reproduce el caso externo.
 
-## 4. Causa: qué se sabe
+### Con Stage Manager encendido
 
-Descartado como causa necesaria o suficiente en estas pruebas:
+Ajuste activado por la sesión coordinadora con aprobación del propietario; esta
+sesión solo lo leyó (`GloballyEnabled` = 1).
 
-- el cambio de foco, la oclusión total y el cambio de Space, por sí solos;
-- los parches de Motive y el módulo de OBS, como condición para que haya `suspended`;
-- el productor: en H17 seguía dibujando.
+Stream sin OBS ni Motive. `--arm` cambia solo la ventana que **toma** el foco:
 
-A favor de Stage Manager:
+| Ventana que toma el foco | Fase | Estado SCK | Contador (ticks / esperados) | WindowServer | Área opaca |
+|---|---|---|---:|---|---|
+| `default` | capturada al frente | complete | 35 / 35 | 600×272 | 140×64 |
+| `default` | otra app al frente | complete | **0 / 36** | 139×102 | **0×0** |
+| `join-all` | capturada al frente | complete | 36 / 36 | 600×272 | 600×272 |
+| `join-all` | otra app al frente | complete | 36 / 36 | 600×272 | 600×272 |
+| `join-all` | vuelta | complete | 36 / 35 | 600×272 | 600×272 |
 
-1. `join-all` evitó el congelamiento en H15. Apple documenta que esa opción permite
-   a la ventana unirse a los conjuntos de otras apps.
-2. H14 vio la ventana como miniatura inclinada y con bounds de 196×97.
-3. En H17 los bounds cambiaron solo para WindowServer mientras otra app tenía el foco.
-4. Con Stage Manager apagado, la misma secuencia no falla.
+En la toma `default` la ventana ya estaba apartada al crear el stream, que nació a
+139×102; de ahí el área de 140×64. Su fase de vuelta (0 / 36) no cuenta: el foco lo
+tenía otra app. En la primera fase, una app ajena apareció al frente en algunas
+muestras. Por eso la prueba principal son estas grabaciones con Motive:
 
-Falta lo decisivo: encenderlo y ver aparecer y desaparecer el fallo. H20 tampoco
-lo reprodujo, y su estado se desconoce. Hasta entonces es una inferencia.
+| Medida | `motive` antes | `upstream` antes | `motive` con arreglo | `upstream` con arreglo |
+|---|---:|---:|---:|---:|
+| Veredicto | FAIL | BLOCKED | PASS | PASS |
+| Fases con foco corroborado | 5 / 5 | 4 / 5 | 7 / 7 | 7 / 7 |
+| Muestras ilegibles con Motive al frente | **28 / 28** | **27 / 27** | **0 / 43** | **0 / 41** |
+| Muestras ilegibles con la ventana capturada al frente | 2 / 44 | 0 / 40 | 0 / 57 | 0 / 55 |
+| Frames, decodificación sin errores | 659 | 647 | 927 | 912 |
+| Salto máximo de PTS | 34 ms | 34 ms | 34 ms | 34 ms |
+
+- Antes, la ventana desaparece de la imagen (fondo negro) cuando Motive está al
+  frente y vuelve al activarla. Con el arreglo, el contador avanza en las 7 fases.
+- `upstream` antes queda BLOCKED porque otra app estuvo al frente en parte de una
+  fase. La otra fase con Motive al frente sí está corroborada: 14 / 14 ilegibles.
+- Con la imagen vacía, Motive informó `receiving` o `static_or_unobserved`, sin
+  aviso, y la grabación siguió activa.
+- La Motive instalada del propietario estaba abierta durante estas grabaciones.
+
+Ejecutable antes `5f2dacc9…`, con arreglo `01677321…`; mismos módulos que arriba.
+Evidencia local en `var/evidence/h23-stage-{motive,upstream,fixed,fixed-upstream}-1/`
+y `h23-stage-{default,join-all}/`.
+
+## 4. Causa
+
+Demostrado para el fallo reproducido aquí:
+
+1. Con Stage Manager apagado, la secuencia no falla; encendido, falla.
+2. Falla sin OBS y con ambos módulos: los parches de Motive no lo causan.
+3. Cambiar solo `collectionBehavior` de la ventana que toma el foco lo evita, en
+   la fixture y en Motive.
+4. El fallo coincide con la reducción de la ventana a miniatura en WindowServer.
+
+No demostrado: que H15 y H17 fueran este mismo caso. A favor están la miniatura de
+196×97 de H14, los bounds que cambian solo para WindowServer y el PASS de `join-all`
+en H15. En contra, el estado: allí `suspended`, aquí `complete`. Se desconoce por
+qué difieren; tampoco consta si Stage Manager estaba encendido en H20.
 
 ## 5. Decisiones
 
-- No se toca `native/`, `src/` ni los parches: no hay causa demostrada.
+- **Arreglo mínimo:** `motive_lifecycle_share_stage` en `native/lifecycle.m`, llamado
+  una vez desde `src/main.rs` al abrir la ventana principal. No toca captura,
+  salidas ni parches, y no reinicia nada.
+- **Efecto visible:** con Stage Manager, la ventana de Motive puede quedar junto a
+  las de otras apps. Apple indica que la opción también alcanza los Spaces de
+  pantalla completa; ese comportamiento no se probó con Motive.
+- **No se añade todavía un aviso para la tercera app.** El estado SCK no sirve
+  porque sigue en `complete`. Hace falta otra señal, que la distinga de Mission
+  Control y de un cambio normal de tamaño, y comprobarla con Stage Manager encendido.
 - No se añade reconexión automática. No ayuda con la ventana minimizada y el
   lifetime asíncrono de SCStream sigue sin barrera (H21).
 - Se conserva lo existente: aviso `CAPTURE_SUSPENDED`, rechazo al iniciar y escena
-  segura si está configurada. Sin escena segura, una suspensión con la ventana aún
-  en la lista deja la última imagen en la grabación, con aviso.
+  segura si está configurada.
 - No se usó el lock físico canónico: vive en el checkout principal, fuera del
   alcance de esta rama. Los ensayos esperan a que teclado y ratón estén quietos.
 - **Permiso de pantalla:** no se pidió ni se cambió. Los procesos lanzados desde
@@ -143,34 +190,24 @@ lo reprodujo, y su estado se desconoce. Hasta entonces es una inferencia.
   atribuye a la app Claude, que ya lo tenía. Motive abierto por su cuenta puede
   necesitar su propio permiso. Solo se capturaron ventanas de las fixtures.
 
-## 6. Lo que debe hacer el propietario
+## 6. Repetir y continuar
 
-1. Ajustes del Sistema → Escritorio y Dock → activar **Stage Manager**.
-2. Avisar a la sesión y dejar teclado y ratón quietos unos tres minutos.
-3. Volver a apagarlo al terminar, si se desea.
-
-La sesión ejecuta entonces, uno detrás de otro, en este worktree:
+Con Stage Manager encendido y teclado y ratón quietos, uno detrás de otro:
 
 ```sh
+RUSTUP_TOOLCHAIN=1.99.1 cargo build --locked
 python3 scripts/fixtures/build_h23_fixtures.py
-python3 scripts/h23_scenarios.py --target h21 --plan stage --require-stage-manager --output var/evidence/h23-stage-default
-python3 scripts/h23_scenarios.py --target h21 --plan stage --arm join-all --require-stage-manager --output var/evidence/h23-stage-joinall
-python3 scripts/verify_h23_focus_freeze.py --variant upstream --output var/evidence/h23-stage-upstream
-python3 scripts/verify_h23_focus_freeze.py --variant motive --output var/evidence/h23-stage-motive
+python3 scripts/h23_scenarios.py --target h21 --plan stage --require-stage-manager --output var/evidence/NUEVA-1
+python3 scripts/verify_h23_focus_freeze.py --variant motive --cycles 3 --seconds 4 --output var/evidence/NUEVA-2
 ```
 
-Aquí `--arm` cambia la ventana que **toma** el foco, no la capturada.
-
-| Resultado con Stage Manager | Conclusión y paso siguiente |
-|---|---|
-| `default` congela, `join-all` no | Causa demostrada. El arreglo candidato es que la ventana de Motive use `canJoinAllApplications`, para no apartar la ventana capturada; hay que probarlo en Motive |
-| Ambos congelan | Causa demostrada, sin arreglo desde la ventana de Motive. Explicarlo en el aviso y recomendar escena segura |
-| Ninguno congela | Stage Manager queda descartado para esta secuencia; buscar otra hipótesis |
-
-Ese arreglo solo cubriría el paso a Motive. Al cambiar a cualquier otra app, Stage
-Manager seguiría apartando la ventana capturada.
+Pendiente para cerrar CAP-01: detectar la ventana apartada por una tercera app,
+informarla como fuente perdida y grabar ese recorrido. Mientras tanto, apagar Stage
+Manager evita el fallo en las secuencias probadas.
 
 ## 7. Verificación
 
-- `RUSTUP_TOOLCHAIN=1.99.1 cargo test --locked`: 137 pruebas, 0 fallos.
-- Sin verificar: Stage Manager encendido, RTMP, Mission Control a través de Motive y tomas largas. Las grabaciones duran unos 30 s.
+- `RUSTUP_TOOLCHAIN=1.99.1 cargo test --locked`: 137 pruebas, 0 fallos, con el arreglo.
+- Sin verificar: tercera app a través de Motive, pantalla completa y otros Spaces con
+  el arreglo, RTMP, Mission Control a través de Motive y tomas largas. Las
+  grabaciones duran entre 20 y 31 s. `cargo fmt` no está instalado en 1.99.1.

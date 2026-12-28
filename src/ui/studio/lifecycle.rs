@@ -92,6 +92,17 @@ impl Studio {
                 });
             });
         }
+        if control::take_show_window() {
+            let window = self.lifecycle.window;
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, _| window.activate_window());
+                cx.activate(true);
+            });
+        }
+        if crate::take_termination_request() && !self.lifecycle.shutdown_waiting {
+            // Nobody may be there to confirm, and the sender will not wait long.
+            self.command(Command::RequestShutdown, "macOS", cx);
+        }
         if self.production.shutdown_requested {
             // A metadata-only reveal task owns filesystem handles, not Engine.
             // Keep the UI alive until its worker result is drained; never join.

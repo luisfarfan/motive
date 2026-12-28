@@ -3,6 +3,7 @@ mod control;
 mod core;
 mod diagnostics;
 mod engine;
+mod instance;
 mod paths;
 mod recordings;
 mod remux;
@@ -20,9 +21,15 @@ unsafe extern "C" {
     fn motive_lifecycle_install() -> bool;
     fn motive_lifecycle_take_quit_request() -> bool;
     fn motive_lifecycle_allow_quit() -> bool;
+    fn motive_lifecycle_handle_signals();
+    fn motive_lifecycle_take_termination() -> bool;
 }
 fn take_native_quit_request() -> bool {
     unsafe { motive_lifecycle_take_quit_request() }
+}
+/// SIGTERM or SIGINT arrived: close in order, without asking.
+fn take_termination_request() -> bool {
+    unsafe { motive_lifecycle_take_termination() }
 }
 fn authorize_native_quit() -> bool {
     unsafe { motive_lifecycle_allow_quit() }
@@ -64,7 +71,25 @@ fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    application().with_assets(assets::AllAssets).run(|cx| {
+    // Before any window, engine or file: a second launch changes nothing.
+    let claim = match instance::claim() {
+        Ok(claim) => claim,
+        Err(e) => {
+            let code = if e.is::<instance::AlreadyRunning>() {
+                "ALREADY_RUNNING"
+            } else {
+                "STARTUP_FAILED"
+            };
+            eprintln!(
+                "{}",
+                json!({"ok":false,"error":{"code":code,"message":format!("{e:#}")}})
+            );
+            std::process::exit(1);
+        }
+    };
+    instance::remove_leftovers(&claim);
+    unsafe { motive_lifecycle_handle_signals() };
+    application().with_assets(assets::AllAssets).run(move |cx| {
         init(cx);
         ui::init(cx);
         cx.set_quit_mode(QuitMode::Explicit);
@@ -79,7 +104,7 @@ fn main() -> anyhow::Result<()> {
             return;
         }
         let setup = (|| -> anyhow::Result<_> {
-            let (server, requests) = control::Server::start()?;
+            let (server, requests) = control::Server::start(claim)?;
             let production = Production::new()?;
             Ok((production, server, requests))
         })();

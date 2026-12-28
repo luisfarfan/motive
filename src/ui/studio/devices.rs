@@ -19,7 +19,7 @@ impl Studio {
                         .map(|(kind, title, icon)| {
                             quiet(kind, title).icon(icon).on_click(cx.listener(
                                 move |v, _, _, cx| {
-                                    v.devices = v.production.engine.devices();
+                                    v.refresh_devices();
                                     v.picker = Some(kind);
                                     cx.notify();
                                 },
@@ -155,7 +155,7 @@ impl Studio {
                         "cameras" => 2,
                         _ => 0,
                     });
-                    v.devices = v.production.engine.devices();
+                    v.refresh_devices();
                     cx.notify();
                 }),
             ));

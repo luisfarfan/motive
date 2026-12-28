@@ -64,7 +64,7 @@ impl Studio {
                     if panel == Panel::Connectors {
                         v.prepare_connectors(w, cx);
                     }
-                    v.devices = v.production.engine.devices();
+                    v.refresh_devices();
                 } else {
                     v.panel = None;
                 }

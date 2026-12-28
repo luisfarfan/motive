@@ -25,6 +25,7 @@ pub struct Studio {
     _server: control::Server,
     pub(crate) message: String,
     devices: Value,
+    device_poll: device_poll::DevicePoll<crate::engine::DeviceQuery>,
     last_device_refresh: Instant,
     picker: Option<&'static str>,
     selected_layer: Option<String>,
@@ -98,10 +99,14 @@ impl Studio {
                             // Freeze choices while a picker is open: activating windows can
                             // reorder the OS inventory between pointer-down and pointer-up.
                             if view.picker.is_none() {
-                                view.devices = view.production.engine.devices();
+                                // Only the owner's half runs here. The window,
+                                // camera and permission queries wait for other
+                                // processes, so a worker asks them.
+                                view.request_devices();
                             }
                             view.last_device_refresh = Instant::now();
                         }
+                        view.receive_devices();
                         // The scheduler runs once per owner heartbeat, never
                         // recursively from apply() or health polling.
                         view.production.poll_show_control();
@@ -167,6 +172,7 @@ impl Studio {
             _server: server,
             message: "Listo. La fuente y el overlay se componen en libobs.".into(),
             devices,
+            device_poll: device_poll::DevicePoll::start(crate::engine::DeviceQuery::finish),
             last_device_refresh: Instant::now(),
             picker: None,
             selected_layer: None,
@@ -251,6 +257,7 @@ mod audio;
 mod chrome;
 mod clips;
 mod creative;
+mod device_poll;
 mod filters;
 mod panels;
 mod scenes;

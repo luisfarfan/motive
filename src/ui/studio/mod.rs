@@ -39,6 +39,7 @@ pub struct Studio {
     recordings: recordings::RecordingsUi,
     destinations_ui: destinations::DestinationsUi,
     deck_ui: show_control::DeckUi,
+    studio_view: studio_mode::StudioView,
     #[cfg(feature = "ui-profiler")]
     ui_profile: Option<profiling::Profile>,
 }
@@ -135,6 +136,7 @@ impl Studio {
                                 cx.drop_image(old, None);
                             }
                         }
+                        view.refresh_studio_view(cx);
                         #[cfg(feature = "ui-profiler")]
                         if let (Some(profile), Some(start)) =
                             (view.ui_profile.as_mut(), profile_start)
@@ -171,6 +173,7 @@ impl Studio {
             recordings: recordings::RecordingsUi::default(),
             destinations_ui,
             deck_ui: show_control::DeckUi::default(),
+            studio_view: studio_mode::StudioView::default(),
             #[cfg(feature = "ui-profiler")]
             ui_profile: profiling::Profile::new(window),
         }
@@ -250,6 +253,7 @@ mod outputs;
 mod profiling;
 mod recordings;
 mod show_control;
+mod studio_mode;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Panel {

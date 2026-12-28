@@ -84,7 +84,7 @@ impl Studio {
 
     pub(super) fn scene_settings(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::new(self.dark);
-        let scene = self.production.graph().active_scene.clone();
+        let scene = self.production.editing_scene().to_owned();
         let fallback_scene = scene.clone();
         let t = self.production.status()["transition"].clone();
         col()
@@ -189,7 +189,7 @@ impl Studio {
                 "delete-scene",
                 "Eliminar escena actual…",
                 Command::RemoveScene {
-                    scene_id: self.production.graph().active_scene.clone(),
+                    scene_id: self.production.editing_scene().to_owned(),
                 },
                 cx,
             ))

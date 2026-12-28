@@ -25,7 +25,7 @@ impl Render for Studio {
         let scene = self
             .production
             .graph()
-            .scene(&self.production.graph().active_scene)
+            .scene(self.production.editing_scene())
             .unwrap();
         let vertical = self.production.project.variant == Variant::Vertical;
         let output_fault = status["recovery_sources"]
@@ -48,10 +48,11 @@ impl Render for Studio {
                         .child(row().gap_0().bg(p.sunken).rounded(px(5.)).ml(px(6.))
                             .child(self.action("horizontal","16:9",Command::SetVariant{variant:Variant::Horizontal},cx).icon(IconName::Monitor).selected(!vertical).disabled(video_busy))
                             .child(self.action("vertical","9:16",Command::SetVariant{variant:Variant::Vertical},cx).icon(IconName::Smartphone).selected(vertical).disabled(video_busy)))
+                        .child(self.studio_mode_controls(&status,cx))
                         .child(label(if video_fault { "Video no disponible".into() } else { format!("{} × {}   {} FPS",status["video"]["width"],status["video"]["height"],status["video"]["fps"]) },if video_fault { p.warn } else { p.muted })))
                     .child(col().flex_none().w(px(stage_w)).h(px(stage_h)).rounded(px(12.)).overflow_hidden().bg(p.stage).shadow_lg().border_t_2().border_color(if active {p.live}else{p.stage})
                         .child(div().relative().flex_1().flex().items_center().justify_center()
-                            .child(self.canvas_view(pw,ph,cx))
+                            .child(self.stage_view((pw,ph),(image_w,image_h),active,cx))
                             .when(issues,|d|d.child(row().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).absolute().top(px(14.)).left(px(14.)).right(px(14.)).p(px(10.)).rounded(px(metrics::POPOVER_RADIUS)).bg(rgb(0x222429)).text_color(rgb(0xf1f2f4)).child(Icon::new(IconName::TriangleAlert).size(px(16.)).text_color(rgb(0xffb547))).child(col().flex_1().child(if video_fault {"Video no disponible"}else if output_fault {"Una salida requiere atención"}else{"Fuente no preparada"}).child(label(if video_fault {"Restaura el video en reposo; revisa el error en Preferencias."}else if output_fault {"Consulta el error y la recuperación de cada destino en Salidas."}else{"Revisa la captura y reconecta antes de continuar."},rgb(0xa2a7b0)))).child((if !video_fault && output_fault {self.output_details_action(cx)}else{self.action("recover-sources",if video_fault {"Restaurar video"}else{"Reconectar"},if video_fault {Command::ConfigureVideo{video:self.production.project.video.unwrap_or_default()}}else{Command::ReconnectSources},cx)}).disabled(video_fault && video_busy).bg(rgb(0xffffff)).text_color(rgb(0x16181d))))))
                         .child(row().h(px(36.)).flex_none().px(px(14.)).border_t_1().border_color(rgba(0xffffff13)).child(label("Ajustar",rgb(0xa2a7b0))).child(div().flex_1()).child(label(encoder,rgb(0xa2a7b0))).when(width>=1200.,|d|d.child(label(if video_fault { "Video no disponible".into() } else { format!("{} FPS configurados",status["video"]["fps"]) },rgb(0xa2a7b0))))))
                     .child(col().id("layers-scroll").overflow_y_scroll().flex_1().min_h_0().child(self.layers(cx))))

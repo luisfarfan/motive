@@ -32,8 +32,7 @@ impl Studio {
                 cx.listener(|v, e, w, cx| v.begin_drag(e, w, cx)),
             )
             .children(
-                self.frame
-                    .clone()
+                self.canvas_frame()
                     .map(|f| img(f).size_full().object_fit(ObjectFit::Contain)),
             )
             .child(

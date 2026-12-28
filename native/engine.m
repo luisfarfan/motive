@@ -65,6 +65,7 @@ typedef struct {
     atomic_uint_fast64_t busy_drops;
     atomic_uint_fast64_t preview_copies;
     output_slot outputs[2];
+    struct studio_preview *studio_preview;
     unsigned last_output;
     bool rtmp_loaded,vt_loaded;
     char vt_h264_id[512],vt_unavailable_reason[128];
@@ -419,6 +420,7 @@ void motive_free(char *value) { free(value); }
 #include "overlays/animation.inc"
 #include "graph.inc"
 #include "overlays/integration.inc"
+#include "studio-preview.inc"
 void motive_request_permission(int kind) {
     if (kind==0) CGRequestScreenCaptureAccess();
     else [AVCaptureDevice requestAccessForMediaType:kind==1 ? AVMediaTypeAudio:AVMediaTypeVideo completionHandler:^(BOOL granted) { (void)granted; }];
@@ -439,6 +441,7 @@ void motive_destroy(motive_engine *e) {
     release_outputs(e);
     if (e->preview_connected) obs_remove_raw_video_callback(receive_frame,e);
     if (obs_initialized()) {
+        studio_preview_stop(e);
         obs_set_output_source(0,NULL);
         audio_mix_stop(e);
         overlay_animator_destroy(e->animations);e->animations=NULL;

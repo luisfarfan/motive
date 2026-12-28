@@ -3,7 +3,7 @@ impl Studio {
     pub(super) fn device_picker(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::new(self.dark);
         let graph = self.production.graph();
-        let scene = graph.scene(&graph.active_scene).unwrap();
+        let scene = graph.scene(self.production.editing_scene()).unwrap();
         let mut content = col().gap(px(8.));
 
         {

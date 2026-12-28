@@ -27,7 +27,7 @@ impl Studio {
         self.creative.draft = Some(draft::Draft::new(
             definition,
             source_id,
-            self.production.graph().active_scene.clone(),
+            self.production.editing_scene().to_owned(),
             self.production.revision,
             name,
             w,
@@ -62,7 +62,7 @@ impl Studio {
         let id = self
             .production
             .graph()
-            .scene(&self.production.graph().active_scene)
+            .scene(self.production.editing_scene())
             .ok()
             .and_then(|s| {
                 s.layers
@@ -111,7 +111,7 @@ impl Studio {
                 self.selected_layer = self
                     .production
                     .graph()
-                    .scene(&self.production.graph().active_scene)
+                    .scene(self.production.editing_scene())
                     .ok()
                     .and_then(|s| s.layers.iter().find(|l| l.source_id == id))
                     .map(|l| l.id.clone());

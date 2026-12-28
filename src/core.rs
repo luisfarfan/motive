@@ -16,6 +16,8 @@ mod output_runtime;
 pub mod overlays;
 #[path = "show_control.rs"]
 pub mod show_control;
+#[path = "studio_extras.rs"]
+pub mod studio_extras;
 #[path = "video.rs"]
 pub mod video;
 use crate::{
@@ -256,6 +258,8 @@ pub enum Command {
     Overlay(overlays::OverlayCommand),
     #[serde(untagged)]
     ShowControl(show_control::ShowControlCommand),
+    #[serde(untagged)]
+    StudioExtras(studio_extras::StudioExtrasCommand),
 }
 // Applied after read-only queries: once either shutdown phase is reached, no
 // queued mutation may reopen an output before the owner dispatches native Quit.
@@ -353,6 +357,7 @@ pub struct Production {
     show_control: Option<show_control::State>,
     show_control_ledger: show_control::ledger::RevisionLedger,
     overlays: overlays::production::State,
+    extras: studio_extras::State,
     pub engine: Engine,
     audio_mixer: AudioStore,
     observed_audio: Option<audio::AudioLifecycle>,
@@ -399,6 +404,7 @@ impl Production {
             show_control_ledger: show_control::ledger::RevisionLedger::default(),
             engine: Engine::new()?,
             overlays: overlays::production::State::new(data_dir())?,
+            extras: studio_extras::State::default(),
             audio_mixer: AudioStore::default(),
             observed_audio: None,
             profiles: ProfileStore::default(),
@@ -461,7 +467,7 @@ impl Production {
         if outputs.recovery_required() {
             recovery_sources.insert("output".into());
         }
-        json!({"pid":std::process::id(),"revision":self.revision,"project":self.project,"audio_mixer":self.audio_mixer_status(),"overlays":self.overlay_status(),"destinations":self.destinations_status(),"show_control":self.show_control_status(),"creator_packs":self.creator_packs_status(),"encoding":if legacy.is_some(){self.encoding_status(&outputs)}else{Value::Null},"output_configuration":self.output_configuration(),"issues":self.issues,
+        json!({"pid":std::process::id(),"revision":self.revision,"project":self.project,"audio_mixer":self.audio_mixer_status(),"overlays":self.overlay_status(),"destinations":self.destinations_status(),"show_control":self.show_control_status(),"creator_packs":self.creator_packs_status(),"studio_mode":self.studio_mode_status(),"encoding":if legacy.is_some(){self.encoding_status(&outputs)}else{Value::Null},"output_configuration":self.output_configuration(),"issues":self.issues,
             "recovery_required":self.recovery.required() || outputs.recovery_required(),"recovery_sources":recovery_sources,"last_fault":self.last_fault,
             "capture_recovery":{"safe_scene_id":self.project.capture_safe_scene,"fallback_attempted":self.capture_fallback_attempted,"fallback_armed":self.project.capture_safe_scene.is_some() && (!self.capture_fallback_attempted || self.capture_fallback_rearmed),"attempt_count":self.capture_fallback_attempt_count,"operation_id":self.capture_fallback_operation,"automatic_source_restart":false},
             "sources":self.source_health,"window_id":self.window_id,"output":legacy.map_or("multiple", |slot|slot.legacy_state()),
@@ -755,6 +761,7 @@ impl Production {
             self.recovery.resolve(&id);
             self.awaiting_recovery.remove(&id);
         }
+        self.poll_studio_extras();
     }
     /// One attempt initially; only an explicit healthy return from the safe
     /// scene can grant another. Polling/health recovery alone never rearms it.
@@ -1333,7 +1340,9 @@ impl Production {
                     name,
                     layers: vec![],
                 });
-                graph.active_scene = id;
+                if !self.stage_new_scene(&id) {
+                    graph.active_scene = id;
+                }
             }
             Command::RenameScene { scene_id, name } => {
                 anyhow::ensure!(valid_name(&name), "INVALID_NAME");
@@ -1482,6 +1491,9 @@ impl Production {
         }
         if let Command::ShowControl(command) = command {
             return self.apply_show_control(command);
+        }
+        if let Command::StudioExtras(command) = command {
+            return self.apply_studio_extras(command, origin);
         }
         if matches!(&command, Command::Overlay(overlay) if !overlay.query())
             && let Err(e) =
@@ -1921,7 +1933,8 @@ impl Production {
                 | Command::OutputProfiles
                 | Command::CredentialStatus { .. }
                 | Command::PreflightOutput { .. }
-                | Command::ShowControl(_) => unreachable!(),
+                | Command::ShowControl(_)
+                | Command::StudioExtras(_) => unreachable!(),
                 graph_command => self.graph_command(graph_command)?,
             }
             Ok(())

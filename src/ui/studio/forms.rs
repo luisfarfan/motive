@@ -107,7 +107,7 @@ impl Studio {
         let scene = self
             .production
             .graph()
-            .scene(&self.production.graph().active_scene)
+            .scene(self.production.editing_scene())
             .unwrap();
         for (field, value) in [
             (&self.forms.scene_name, scene.name.clone()),

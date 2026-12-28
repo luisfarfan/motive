@@ -4,7 +4,7 @@ impl Studio {
         let panel = panel.id();
         let p = Palette::new(self.dark);
         let graph = self.production.graph();
-        let scene = graph.scene(&graph.active_scene).unwrap();
+        let scene = graph.scene(self.production.editing_scene()).unwrap();
         let title = match panel {
             "project" => "Mi producción",
             "add-source" => "Añadir fuente",

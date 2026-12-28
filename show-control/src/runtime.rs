@@ -205,6 +205,9 @@ impl Config {
             for a in &r.actions {
                 a.validate()?;
             }
+            for a in &actions {
+                a.validate_templates()?;
+            }
             for c in &r.conditions {
                 match c {
                     Condition::Equals { field, .. } | Condition::Numeric { field, .. }
@@ -265,6 +268,9 @@ pub struct Trust {
     pub authorized_origins: BTreeSet<String>,
     pub authorized_users: BTreeSet<String>,
     pub confidence_origins: BTreeSet<String>,
+    /// Origins whose simulated events a person allowed on the live production.
+    /// Any other simulated event still ends as `SIMULATION_ONLY`.
+    pub live_simulation_origins: BTreeSet<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -346,6 +352,9 @@ pub struct Job {
     pub deadline_ms: u64,
     pub expected: Revision,
     pub simulated: bool,
+    /// Trust decision made at submission, never taken from the event itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live_simulation: bool,
     pub busy_policy: BusyPolicy,
     pub failure_policy: FailurePolicy,
     pub lineage: Vec<String>,
@@ -753,7 +762,10 @@ impl<C: Clock> Runtime<C> {
                 .next_id
                 .checked_add(1)
                 .ok_or_else(|| Error::new("ID_EXHAUSTED", "job identity exhausted"))?;
-            let actions = flatten(&rule.actions)?;
+            let actions = flatten(&rule.actions)?
+                .into_iter()
+                .map(|action| action.rendered(&event))
+                .collect::<Result<Vec<_>, _>>()?;
             self.log(&event.id, Some(&rule.id), "QUEUED");
             self.jobs.push(Job {
                 id,
@@ -771,6 +783,7 @@ impl<C: Clock> Runtime<C> {
                     revision: snapshot.revision,
                 },
                 simulated: event.simulated,
+                live_simulation: trust.live_simulation_origins.contains(&event.origin),
                 busy_policy: rule.busy_policy,
                 failure_policy: rule.failure_policy,
                 lineage: path,
@@ -778,6 +791,19 @@ impl<C: Clock> Runtime<C> {
             ids.push(id);
         }
         Ok(ids)
+    }
+    /// Whether any enabled rule wants this event, ignoring time limits. A host
+    /// that paces events uses it to avoid holding ones no rule would admit; it
+    /// changes nothing and decides nothing: `submit` still applies every rule.
+    pub fn wants(&self, event: &Event, trust: &Trust, snapshot: &ProductionSnapshot) -> bool {
+        self.config.rules.iter().any(|rule| {
+            rule.enabled
+                && rule.event_kind == event.kind()
+                && rule.conditions.iter().all(|c| {
+                    matches!(c, Condition::Cooldown { .. })
+                        || self.matches(c, event, trust, snapshot)
+                })
+        })
     }
     fn matches(
         &self,
@@ -1092,7 +1118,7 @@ impl<C: Clock> Runtime<C> {
             terminal_receipt: None,
         });
         j.records.last_mut().unwrap().stage = Stage::Prepared;
-        if !backend.simulated() && j.simulated {
+        if !backend.simulated() && j.simulated && !j.live_simulation {
             j.state = JobState::Rejected;
             j.records.last_mut().unwrap().code = Some("SIMULATION_ONLY".into());
             j.records.last_mut().unwrap().stage = Stage::Rejected;

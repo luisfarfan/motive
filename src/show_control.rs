@@ -2,6 +2,8 @@
 //! remains in libobs. This module schedules control work only on owner polling.
 #[path = "show_control/backend.rs"]
 mod backend;
+#[path = "show_control/ingress.rs"]
+mod ingress;
 #[path = "show_control/ledger.rs"]
 pub(in crate::core) mod ledger;
 #[path = "show_control/storage.rs"]
@@ -9,6 +11,7 @@ mod storage;
 
 use super::Production;
 use backend::{Operation, OwnerBackend};
+pub(in crate::core) use ingress::{ConfigurationParts, Ended};
 use motive_show_control::{
     actions::{Action, Revision, Transition, TransitionKind},
     deck::{ButtonTarget, Deck, DeckRuntime, DeckTransition, LiveDeckResult},
@@ -310,6 +313,7 @@ fn validate_configuration_bindings(
                     | Action::Widget { source_id, .. }
                     | Action::CountdownStart { source_id }
                     | Action::CountdownReset { source_id }
+                    | Action::PresentAlert { source_id, .. }
                     | Action::UpdateText { source_id, .. } => {
                         if !source_exists(&source_id) {
                             return Err(missing());
@@ -814,6 +818,7 @@ impl Production {
     /// Call once from the outer owner heartbeat, after `poll_health` and outside
     /// command application. Inner post-command health polls must never run rules.
     pub fn poll_show_control(&mut self) {
+        self.poll_social();
         let Some(mut state) = self.show_control.take() else {
             return;
         };

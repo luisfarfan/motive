@@ -25,6 +25,7 @@ pub fn definition_schema() -> Value {
         tagged("image",json!({"asset_id":asset,"opacity":opacity})),
         tagged("video",json!({"asset_id":asset,"opacity":opacity,"looping":{"type":"boolean"}})),
         tagged("shape",json!({"shape":{"enum":["rectangle","circle"]},"width":width,"height":height,"color":color,"opacity":opacity,"border_color":{"anyOf":[color,{"type":"null"}]},"border_width":{"type":"integer","minimum":0,"maximum":32}})),
+        tagged("chat",json!({"chat":object(json!({"style":{"enum":["cards","panel","minimal"]},"width":{"type":"integer","minimum":200,"maximum":1920},"height":{"type":"integer","minimum":120,"maximum":1080},"size":{"type":"integer","minimum":14,"maximum":64},"max_messages":{"type":"integer","minimum":1,"maximum":super::chat::MAX_MESSAGES},"lifetime_seconds":{"type":"integer","minimum":0,"maximum":3600},"show_platform":{"type":"boolean"},"color":color,"accent":color,"background":color,"background_opacity":opacity,"opacity":opacity}))})),
         tagged("widget",json!({"widget":object(json!({"kind":{"enum":["lower_third","countdown","alert"]},"title":text,"subtitle":text,"width":width,"height":height,"background":color,"accent":color,"color":color,"opacity":opacity,"duration_ms":{"type":"integer","minimum":0,"maximum":3600000}}))}))
     ]})
 }

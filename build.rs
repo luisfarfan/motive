@@ -38,6 +38,7 @@ fn main() {
         "Foundation",
         "AppKit",
         "CoreGraphics",
+        "CoreText",
         "ScreenCaptureKit",
         "AVFoundation",
         "VideoToolbox",

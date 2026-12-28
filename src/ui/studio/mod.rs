@@ -39,6 +39,7 @@ pub struct Studio {
     recordings: recordings::RecordingsUi,
     destinations_ui: destinations::DestinationsUi,
     connectors_ui: connectors::ConnectorsUi,
+    social_ui: social::SocialUi,
     deck_ui: show_control::DeckUi,
     studio_view: studio_mode::StudioView,
     filters_ui: filters::FiltersUi,
@@ -60,6 +61,7 @@ impl Studio {
         let forms = forms::Forms::new(window, cx);
         let destinations_ui = destinations::DestinationsUi::new(window, cx);
         let connectors_ui = connectors::ConnectorsUi::new(window, cx);
+        let social_ui = social::SocialUi::new(window, cx);
         // Control wakes the same foreground owner directly. Preview cadence is
         // not a control scheduler; Production and libobs keep their ownership.
         // Rules still advance only in the heartbeat below, including with no
@@ -177,6 +179,7 @@ impl Studio {
             recordings: recordings::RecordingsUi::default(),
             destinations_ui,
             connectors_ui,
+            social_ui,
             deck_ui: show_control::DeckUi::default(),
             studio_view: studio_mode::StudioView::default(),
             filters_ui: filters::FiltersUi::default(),
@@ -263,6 +266,7 @@ mod outputs;
 mod profiling;
 mod recordings;
 mod replay;
+mod social;
 mod show_control;
 mod transitions;
 mod studio_mode;
@@ -284,6 +288,7 @@ enum Panel {
     LiveDeck,
     Hotkeys,
     Connectors,
+    Social,
 }
 impl Panel {
     fn id(self) -> &'static str {
@@ -303,6 +308,7 @@ impl Panel {
             Self::LiveDeck => "live-deck",
             Self::Hotkeys => "hotkeys",
             Self::Connectors => "connectors",
+            Self::Social => "social",
         }
     }
 }

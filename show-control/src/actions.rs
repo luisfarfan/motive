@@ -2,7 +2,8 @@
 //!
 //! This module does not own production state or dispatch to Motive. The eventual
 //! adapter must obtain and revalidate this snapshot on Production's owner thread.
-use crate::model::{Error, validate_id, validate_text};
+use crate::alerts::{self, AlertDefinition};
+use crate::model::{Error, Event, validate_id, validate_text};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -79,6 +80,19 @@ impl Animation {
         }
         Ok(())
     }
+    fn validate_incoming(&self) -> Result<(), Error> {
+        self.validate()?;
+        if !matches!(
+            self.kind,
+            AnimationKind::FadeIn | AnimationKind::SlideIn | AnimationKind::ScaleIn
+        ) {
+            return Err(Error::new(
+                "INVALID_ANIMATION",
+                "Animated widget triggers require an incoming animation",
+            ));
+        }
+        Ok(())
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -133,6 +147,15 @@ pub enum Action {
         source_id: String,
         text: String,
     },
+    /// Writes this text on an alert widget and raises it as one owner turn.
+    /// In a rule both strings are templates; a queued job holds final text.
+    PresentAlert {
+        source_id: String,
+        title: String,
+        subtitle: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        animation: Option<Animation>,
+    },
     IncrementCounter {
         name: String,
         amount: i64,
@@ -155,6 +178,34 @@ pub enum Action {
     },
 }
 impl Action {
+    /// Checks made when a rule is configured, before any event text exists.
+    pub(crate) fn validate_templates(&self) -> Result<(), Error> {
+        if let Self::PresentAlert {
+            title, subtitle, ..
+        } = self
+        {
+            alerts::validate_template(title, alerts::MAX_TITLE_CHARS)?;
+            alerts::validate_template(subtitle, alerts::MAX_SUBTITLE_CHARS)?;
+        }
+        Ok(())
+    }
+    /// Fills templates from the admitted event. Runs once, at submission.
+    pub(crate) fn rendered(self, event: &Event) -> Result<Self, Error> {
+        Ok(match self {
+            Self::PresentAlert {
+                source_id,
+                title,
+                subtitle,
+                animation,
+            } => Self::PresentAlert {
+                source_id,
+                title: alerts::render(&title, event, alerts::MAX_TITLE_CHARS)?,
+                subtitle: alerts::render(&subtitle, event, alerts::MAX_SUBTITLE_CHARS)?,
+                animation,
+            },
+            other => other,
+        })
+    }
     pub fn validate(&self) -> Result<(), Error> {
         self.flattened().map(|_| ())
     }
@@ -205,17 +256,18 @@ impl Action {
                 validate_id(source_id)?;
                 validate_id(scene_id)?;
                 validate_id(layer_id)?;
-                animation.validate()?;
-                if !matches!(
-                    animation.kind,
-                    AnimationKind::FadeIn | AnimationKind::SlideIn | AnimationKind::ScaleIn
-                ) {
-                    return Err(Error::new(
-                        "INVALID_ANIMATION",
-                        "Animated widget triggers require an incoming animation",
-                    ));
-                }
-                Ok(())
+                animation.validate_incoming()
+            }
+            Self::PresentAlert {
+                source_id,
+                title,
+                subtitle,
+                animation,
+            } => {
+                validate_id(source_id)?;
+                alerts::validate_length(title, alerts::MAX_TITLE_CHARS)?;
+                alerts::validate_length(subtitle, alerts::MAX_SUBTITLE_CHARS)?;
+                animation.as_ref().map_or(Ok(()), Animation::validate_incoming)
             }
             Self::Animate {
                 scene_id,
@@ -280,6 +332,7 @@ pub enum SourceKind {
     LowerThird,
     Alert,
     Countdown,
+    Chat,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -354,6 +407,8 @@ pub struct ProductionSnapshot {
     pub sources: BTreeMap<String, SourceReadiness>,
     pub source_kinds: BTreeMap<String, SourceKind>,
     pub text_definitions: BTreeMap<String, TextDefinition>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub alert_definitions: BTreeMap<String, AlertDefinition>,
     pub scenes: BTreeMap<String, Vec<String>>,
     pub layers: BTreeMap<String, LayerBinding>,
     pub busy_layers: BTreeSet<String>,
@@ -454,6 +509,7 @@ pub enum CoreCommand {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CoreTextDefinition {
     Text(TextDefinition),
+    Widget { widget: AlertDefinition },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -704,6 +760,63 @@ pub fn prepare(
             commands.push(CoreCommand::UpdateOverlay {
                 source_id: source_id.clone(),
                 definition: CoreTextDefinition::Text(definition),
+            });
+            requires_completion = true;
+        }
+        Action::PresentAlert {
+            source_id,
+            title,
+            subtitle,
+            animation,
+        } => {
+            snapshot.ready(source_id)?;
+            let definition = snapshot.alert_definitions.get(source_id).ok_or_else(|| {
+                Error::new(
+                    "INVALID_OVERLAY_ACTION",
+                    "This action needs an alert widget source",
+                )
+            })?;
+            if snapshot.transition_active
+                || snapshot.animation_active
+                || !snapshot.busy_layers.is_empty()
+            {
+                return Err(Error::new(
+                    "PRODUCTION_BUSY",
+                    "Presenting an alert requires a stable scene",
+                ));
+            }
+            let mut layers = snapshot.layers.iter().filter(|(_, binding)| {
+                binding.scene_id == snapshot.active_scene && binding.source_id == *source_id
+            });
+            let (layer_id, _) = layers.next().ok_or_else(|| {
+                Error::new(
+                    "ALERT_NOT_ON_SCENE",
+                    "The active scene has no layer for this alert",
+                )
+            })?;
+            if layers.next().is_some() {
+                return Err(Error::new(
+                    "SHARED_WIDGET_SOURCE",
+                    "Alert source must have only one layer in the active scene",
+                ));
+            }
+            commands.push(CoreCommand::UpdateOverlay {
+                source_id: source_id.clone(),
+                definition: CoreTextDefinition::Widget {
+                    widget: definition.with_text(title, subtitle),
+                },
+            });
+            commands.push(match animation {
+                Some(animation) => CoreCommand::TriggerAnimatedWidget {
+                    source_id: source_id.clone(),
+                    scene_id: snapshot.active_scene.clone(),
+                    layer_id: layer_id.clone(),
+                    animation: animation.clone(),
+                },
+                None => CoreCommand::OverlayEvent {
+                    source_id: source_id.clone(),
+                    event: WidgetEvent::Trigger,
+                },
             });
             requires_completion = true;
         }

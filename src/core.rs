@@ -24,6 +24,10 @@ mod output_runtime;
 pub mod overlays;
 #[path = "show_control.rs"]
 pub mod show_control;
+#[path = "social/mod.rs"]
+pub mod social;
+#[path = "social_runtime.rs"]
+mod social_runtime;
 #[path = "transition_runtime.rs"]
 mod transition_runtime;
 #[path = "studio_extras.rs"]
@@ -286,6 +290,8 @@ pub enum Command {
     AudioProcessing(audio::processing::ProcessingCommand),
     #[serde(untagged)]
     Filter(filters::FilterCommand),
+    #[serde(untagged)]
+    Social(social::SocialCommand),
 }
 // Applied after read-only queries: once either shutdown phase is reached, no
 // queued mutation may reopen an output before the owner dispatches native Quit.
@@ -386,6 +392,7 @@ pub struct Production {
     show_control_ledger: show_control::ledger::RevisionLedger,
     overlays: overlays::production::State,
     extras: studio_extras::State,
+    social: social::State,
     pub engine: Engine,
     audio_mixer: AudioStore,
     observed_audio: Option<audio::AudioLifecycle>,
@@ -434,6 +441,7 @@ impl Production {
             engine: Engine::new()?,
             overlays: overlays::production::State::new(data_dir())?,
             extras: studio_extras::State::load(&data_dir()),
+            social: social_runtime::new_state(),
             audio_mixer: AudioStore::default(),
             observed_audio: None,
             profiles: ProfileStore::default(),
@@ -496,7 +504,7 @@ impl Production {
         if outputs.recovery_required() {
             recovery_sources.insert("output".into());
         }
-        json!({"pid":std::process::id(),"revision":self.revision,"project":self.project,"audio_mixer":self.audio_mixer_status(),"overlays":self.overlay_status(),"video_filters":self.video_filter_status(),"destinations":self.destinations_status(),"show_control":self.show_control_status(),"creator_packs":self.creator_packs_status(),"studio_mode":self.studio_mode_status(),"encoding":if legacy.is_some(){self.encoding_status(&outputs)}else{Value::Null},"output_configuration":self.output_configuration(),"issues":self.issues,
+        json!({"pid":std::process::id(),"revision":self.revision,"project":self.project,"audio_mixer":self.audio_mixer_status(),"overlays":self.overlay_status(),"video_filters":self.video_filter_status(),"destinations":self.destinations_status(),"show_control":self.show_control_status(),"creator_packs":self.creator_packs_status(),"social":self.social_status(),"studio_mode":self.studio_mode_status(),"encoding":if legacy.is_some(){self.encoding_status(&outputs)}else{Value::Null},"output_configuration":self.output_configuration(),"issues":self.issues,
             "recovery_required":self.recovery.required() || outputs.recovery_required(),"recovery_sources":recovery_sources,"last_fault":self.last_fault,
             "capture_recovery":{"safe_scene_id":self.project.capture_safe_scene,"fallback_attempted":self.capture_fallback_attempted,"fallback_armed":self.project.capture_safe_scene.is_some() && (!self.capture_fallback_attempted || self.capture_fallback_rearmed),"attempt_count":self.capture_fallback_attempt_count,"operation_id":self.capture_fallback_operation,"automatic_source_restart":false},
             "sources":self.source_health,"window_id":self.window_id,"output":legacy.map_or("multiple", |slot|slot.legacy_state()),
@@ -1555,6 +1563,9 @@ impl Production {
         }
         if let Command::Filter(command) = command {
             return self.apply_filter(command, origin);
+        }
+        if let Command::Social(command) = command {
+            return self.apply_social(command, origin);
         }
         if matches!(command, Command::Status) {
             return json!({"ok":true,"state":self.status()});

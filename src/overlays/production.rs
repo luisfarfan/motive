@@ -323,6 +323,8 @@ impl Production {
                 estimate += match definition {
                     Definition::Text { .. } => 8 * 1024 * 1024,
                     Definition::Widget { .. } => 16 * 1024 * 1024,
+                    // The composed box, its messages and those leaving it.
+                    Definition::Chat { chat } => chat.width as u64 * chat.height as u64 * 8 * 3,
                     _ => 0,
                 };
                 videos += usize::from(matches!(definition, Definition::Video { .. }));
@@ -363,7 +365,7 @@ impl Production {
         );
         Ok(())
     }
-    fn add_overlay_definition(
+    pub(in crate::core) fn add_overlay_definition(
         graph: &mut Graph,
         scene_id: &str,
         name: String,

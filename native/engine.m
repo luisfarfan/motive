@@ -431,6 +431,7 @@ void motive_free(char *value) { free(value); }
 #include "overlays/animation.inc"
 #include "graph.inc"
 #include "overlays/integration.inc"
+#include "overlays/chat_messages.inc"
 #include "studio-preview.inc"
 void motive_request_permission(int kind) {
     if (kind==0) CGRequestScreenCaptureAccess();

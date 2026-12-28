@@ -121,6 +121,16 @@ impl Draft {
                     values.push((Duration, widget.duration_ms.to_string()));
                 }
             }
+            Definition::Chat { chat } => values.extend([
+                (Width, chat.width.to_string()),
+                (Height, chat.height.to_string()),
+                (Size, chat.size.to_string()),
+                (Color, rgb(chat.color)),
+                (Accent, rgb(chat.accent)),
+                (Background, rgb(chat.background)),
+                (BackgroundOpacity, chat.background_opacity.to_string()),
+                (Opacity, chat.opacity.to_string()),
+            ]),
         }
         let fields = values
             .into_iter()
@@ -216,6 +226,16 @@ impl Draft {
                 if widget.kind != WidgetKind::LowerThird {
                     widget.duration_ms = integer(Duration)?;
                 }
+            }
+            Definition::Chat { chat } => {
+                chat.width = integer(Width)?;
+                chat.height = integer(Height)?;
+                chat.size = integer(Size)?;
+                chat.color = rgb(Color)?;
+                chat.accent = rgb(Accent)?;
+                chat.background = rgb(Background)?;
+                chat.background_opacity = decimal(BackgroundOpacity)?;
+                chat.opacity = decimal(Opacity)?;
             }
         }
         d.validate()?;

@@ -175,6 +175,7 @@ pub fn send(command: Value, origin: &str) -> Value {
             Some(
                 "status"
                     | "audio_mixer"
+                    | "audio_monitoring_devices"
                     | "scenes"
                     | "devices"
                     | "encoders"
@@ -218,6 +219,7 @@ pub(crate) fn tool(
             | "save_audio_mixer"
             | "load_audio_mixer"
             | "remove_audio_input"
+            | "remove_audio_filter"
             | "remove_scene"
             | "remove_source"
             | "remove_layer"
@@ -697,6 +699,7 @@ pub fn tools() -> Vec<Value> {
         result.push(tool(op, description, properties, &required, false));
     }
     result.extend(crate::core::overlays::protocol::tools());
+    result.extend(crate::core::audio::processing::tools());
     result.extend([
         tool("memory_diagnostics", "Diagnóstico de memoria del propio proceso, solo bajo demanda; no inspecciona otras aplicaciones.", json!({}), &[], true),
         tool("creator_packs", "Estado compartido del plan e instalación local de Creator Packs. No instala ni descarga contenido.", json!({}), &[], true),

@@ -14,7 +14,8 @@ static const char *audio_fault_name(int fault) {
     return fault>=0 && fault<(int)(sizeof(names)/sizeof(names[0]))?names[fault]:"AUDIO_STATE_UNAVAILABLE";
 }
 static bool audio_target_valid(unsigned kind,const char *target) {
-    if(kind>3 || !target || !*target || strlen(target)>=512)return false;
+    if(kind>4 || !target || !*target || strlen(target)>=512)return false;
+    if(kind==4)return !strcmp(target,"pulse");
     for(const unsigned char *p=(const unsigned char *)target;*p;p++)if(*p<32 || *p==127)return false;
     if(kind==0)return !strcmp(target,"tone");
     if(kind==1)return strcmp(target,"tone") && strcmp(target,"none") && strcmp(target,"default");

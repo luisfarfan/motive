@@ -256,6 +256,8 @@ pub enum Command {
     Overlay(overlays::OverlayCommand),
     #[serde(untagged)]
     ShowControl(show_control::ShowControlCommand),
+    #[serde(untagged)]
+    AudioProcessing(audio::processing::ProcessingCommand),
 }
 // Applied after read-only queries: once either shutdown phase is reached, no
 // queued mutation may reopen an output before the owner dispatches native Quit.
@@ -881,9 +883,14 @@ impl Production {
     }
     pub fn audio_mixer_status(&self) -> Value {
         let runtime = self.engine.audio_state();
-        json!({"store":self.audio_mixer,"issues":runtime.issues(),"runtime":runtime,
+        let mut status = json!({"store":self.audio_mixer,"issues":runtime.issues(),"runtime":runtime,
             "meter_point":"post_fader_pre_mute","meter_kind":"sample_peak_and_rms",
-            "mix_meter_point":"post_fader_post_mute_pre_clamp","monitoring":"off","mix_index":0})
+            "mix_meter_point":"post_fader_post_mute_pre_clamp","monitoring":"off","mix_index":0});
+        // H23: filters sit before the fader, so the two labels above still hold.
+        for (key, value) in self.audio_processing_status().as_object().unwrap() {
+            status[key] = value.clone();
+        }
+        status
     }
     fn add_audio(&mut self, name: String, source: AudioSource) -> anyhow::Result<String> {
         let mut candidate = self.audio_mixer.clone();
@@ -901,6 +908,7 @@ impl Production {
     fn remove_audio(&mut self, id: &str) -> anyhow::Result<()> {
         let input = self.audio_mixer.input(id)?;
         let legacy = input.source.legacy_device() == Some(self.project.audio.as_str());
+        self.release_audio_sidechain(id)?;
         self.engine.audio_remove(id)?;
         self.audio_mixer.inputs.retain(|i| i.id != id);
         if legacy {
@@ -1015,6 +1023,8 @@ impl Production {
             }
         }
         self.audio_mixer = store;
+        // A chain that cannot be built is reported per input, not as a failed load.
+        let _ = self.sync_audio_processing();
         let legacy_exists = self
             .audio_mixer
             .inputs
@@ -1521,6 +1531,11 @@ impl Production {
         if matches!(command, Command::AudioMixer) {
             return json!({"ok":true,"pid":std::process::id(),"revision":self.revision,"audio_mixer":self.audio_mixer_status()});
         }
+        if let Command::AudioProcessing(query) = &command
+            && query.query()
+        {
+            return self.audio_processing_query(query);
+        }
         if matches!(command, Command::Scenes) {
             return json!({"ok":true,"revision":self.revision,"scenes":self.graph().scenes,
                 "current_scene":self.graph().active_scene,"configuration":self.transition,"transition":self.engine.scene_state()});
@@ -1802,6 +1817,7 @@ impl Production {
                     self.idle()?;
                     self.audio(&id)?;
                 }
+                Command::AudioProcessing(command) => self.apply_audio_processing(command)?,
                 Command::ReconnectSource { source_id } => {
                     self.idle()?;
                     anyhow::ensure!(

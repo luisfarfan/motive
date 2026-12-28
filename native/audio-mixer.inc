@@ -154,6 +154,10 @@ typedef struct {
     pthread_t thread;
     atomic_bool stop;
     char trace_id[64];
+    // H23: the same sample-clocked producer also serves the pulse fixture.
+    unsigned frequency;
+    float amplitude;
+    uint64_t gate_frames;
 } tone_generator;
 static void *tone_run(void *param) {
     tone_generator *tone=param;
@@ -181,7 +185,11 @@ static void *tone_run(void *param) {
         if(atomic_load(&tone->stop))break;
         bool tracing=atomic_load_explicit(&audio_trace.capturing,memory_order_relaxed);
         uint64_t wake_ns=tracing?os_gettime_ns():0;
-        for(size_t i=0;i<480;i++) samples[i]=0.0630957344f*sinf((float)((frames+i)%48000)*2*M_PI*440/48000);
+        for(size_t i=0;i<480;i++) samples[i]=tone->amplitude*sinf((float)((frames+i)%48000)*2*M_PI*tone->frequency/48000);
+        // The pulse is on for the first half of each period. Its edges fall on
+        // whole seconds, where an integer-hertz sine crosses zero.
+        if(tone->gate_frames) for(size_t i=0;i<480;i++)
+            if(((frames+i)%tone->gate_frames)>=tone->gate_frames/2)samples[i]=0;
         struct obs_source_audio audio={.data={(const uint8_t *)samples,(const uint8_t *)samples},
             .frames=480,.speakers=SPEAKERS_STEREO,.format=AUDIO_FORMAT_FLOAT_PLANAR,
             .samples_per_sec=48000,.timestamp=timestamp};
@@ -198,8 +206,12 @@ static void *tone_run(void *param) {
 }
 static const char *tone_name(void *unused) {(void)unused;return "Motive controlled 440 Hz tone";}
 static void *tone_create(obs_data_t *settings,obs_source_t *source) {
-    (void)settings;tone_generator *tone=calloc(1,sizeof(*tone));tone->source=source;
+    tone_generator *tone=calloc(1,sizeof(*tone));tone->source=source;
     snprintf(tone->trace_id,sizeof(tone->trace_id),"%s",obs_source_get_name(source));
+    // No settings is the H10 tone, bit for bit: 440 Hz at -24 dBFS, ungated.
+    bool pulse=obs_data_get_bool(settings,"pulse");
+    tone->frequency=pulse?1000:440;tone->amplitude=pulse?0.2511886432f:0.0630957344f;
+    tone->gate_frames=pulse?96000:0;
     if(pthread_create(&tone->thread,NULL,tone_run,tone)) {free(tone);return NULL;}
     return tone;
 }
@@ -236,10 +248,15 @@ struct audio_input {
     unsigned slot;
     int fault;
     bool disconnected;
+    // H23: last processing request (desired state) and its native chain.
+    char *processing;
+    struct audio_chain *chain;
 };
 struct audio_mix_meter { audio_metrics metrics; };
 
 #include "system-audio.inc"
+static audio_input *audio_find(motive_engine *e,const char *id);
+#include "audio-processing.inc"
 
 static void audio_metrics_init(audio_metrics *m) { pthread_mutex_init(&m->lock,NULL); }
 static void audio_flow(void *param,obs_source_t *source,const struct audio_data *data,bool muted) {
@@ -310,6 +327,7 @@ static void mix_levels(void *param,size_t mix_idx,struct audio_data *data) {
 }
 static void audio_mix_start(motive_engine *e) {
     audio_trace_start_owner();
+    audio_processing_start(e);
     e->mix_meter=calloc(1,sizeof(*e->mix_meter));audio_metrics_init(&e->mix_meter->metrics);
     struct audio_convert_info conversion={.samples_per_sec=48000,.format=AUDIO_FORMAT_FLOAT_PLANAR,
         .speakers=SPEAKERS_STEREO,.allow_clipping=true};
@@ -323,6 +341,7 @@ static audio_input *audio_find(motive_engine *e,const char *id) {
 }
 static void audio_detach(audio_input *a) {
     obs_set_output_source(a->slot+1,NULL);
+    audio_chain_release(a);
     if (a->source && audio_is_system(a))
         signal_handler_disconnect(obs_source_get_signal_handler(a->source),"update_properties",system_audio_stopped,a);
     if (a->source) obs_source_remove_audio_capture_callback(a->source,audio_flow,a);
@@ -330,7 +349,7 @@ static void audio_detach(audio_input *a) {
     if (a->source) {obs_source_release(a->source);a->source=NULL;}
 }
 static void audio_release(audio_input *a) {
-    audio_detach(a);pthread_mutex_destroy(&a->metrics.lock);free(a);
+    audio_detach(a);pthread_mutex_destroy(&a->metrics.lock);free(a->processing);free(a->chain);free(a);
 }
 static void audio_mix_stop(motive_engine *e) {
     if (e->mix_meter) {
@@ -342,9 +361,15 @@ static void audio_mix_stop(motive_engine *e) {
 }
 static bool audio_attach(motive_engine *e,audio_input *a,const char *tone_path,float gain,bool muted) {
     (void)tone_path;
+    // H23: inputs are public (named by their id) only so that the official
+    // compressor can find a sidechain key with obs_get_source_by_name. Nothing
+    // enumerates public sources here; lifetime is still owned by this registry.
     obs_data_t *settings=obs_data_create();
     if (a->kind==0) {
-        a->source=obs_source_create_private("motive_audio_tone",a->id,settings);
+        a->source=obs_source_create("motive_audio_tone",a->id,settings,NULL);
+    } else if (a->kind==4) {
+        obs_data_set_bool(settings,"pulse",true);
+        a->source=obs_source_create("motive_audio_tone",a->id,settings,NULL);
     } else if (a->kind==1) {
         if ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]!=AVAuthorizationStatusAuthorized) {
             obs_data_release(settings);a->fault=2;snprintf(e->error,sizeof(e->error),"MICROPHONE_PERMISSION_DENIED");return false;
@@ -353,14 +378,14 @@ static bool audio_attach(motive_engine *e,audio_input *a,const char *tone_path,f
             obs_data_release(settings);a->fault=1;snprintf(e->error,sizeof(e->error),"DEVICE_UNAVAILABLE");return false;
         }
         obs_data_set_string(settings,"device_id",a->device);
-        a->source=obs_source_create_private("coreaudio_input_capture",a->id,settings);
+        a->source=obs_source_create("coreaudio_input_capture",a->id,settings,NULL);
     } else {
         int fault=system_audio_resolve(a);
         if(fault) {obs_data_release(settings);a->fault=fault;snprintf(e->error,sizeof(e->error),"%s",audio_fault_name(fault));return false;}
         obs_data_set_int(settings,"type",a->kind==2?1:0);
         if(a->kind==2)obs_data_set_string(settings,"application",a->device);
         atomic_store(&a->system_stopped,false);
-        a->source=obs_source_create_private("sck_audio_capture",a->id,settings);
+        a->source=obs_source_create("sck_audio_capture",a->id,settings,NULL);
         if(a->source) {
             signal_handler_connect(obs_source_get_signal_handler(a->source),"update_properties",system_audio_stopped,a);
             // Close target exit/relaunch races around the official plugin's
@@ -385,6 +410,7 @@ static bool audio_attach(motive_engine *e,audio_input *a,const char *tone_path,f
     obs_source_add_audio_capture_callback(a->source,audio_flow,a);
     a->created_ns=os_gettime_ns();a->instance=++e->audio_instances;a->fault=0;a->disconnected=false;
     obs_set_output_source(a->slot+1,a->source);
+    audio_processing_attached(e,a);
     return true;
 }
 bool motive_audio_add_target(motive_engine *e,const char *id,unsigned kind,const char *device,float gain,bool muted) {
@@ -397,7 +423,7 @@ bool motive_audio_add_target(motive_engine *e,const char *id,unsigned kind,const
         if(existing->kind==kind && !strcmp(existing->device,device)) {
             snprintf(e->error,sizeof(e->error),"AUDIO_DEVICE_DUPLICATE");return false;
         }
-        if(kind>=2 && audio_is_system(existing) && (kind==3 || existing->kind==3)) {
+        if((kind==2 || kind==3) && audio_is_system(existing) && (kind==3 || existing->kind==3)) {
             snprintf(e->error,sizeof(e->error),"AUDIO_CAPTURE_OVERLAP");return false;
         }
     }
@@ -406,7 +432,7 @@ bool motive_audio_add_target(motive_engine *e,const char *id,unsigned kind,const
     audio_input *a=calloc(1,sizeof(*a));a->slot=(unsigned)slot;a->kind=kind;
     atomic_init(&a->system_stopped,false);
     snprintf(a->id,sizeof(a->id),"%s",id);snprintf(a->device,sizeof(a->device),"%s",device);
-    audio_metrics_init(&a->metrics);
+    audio_metrics_init(&a->metrics);a->chain=calloc(1,sizeof(*a->chain));
     if (!audio_attach(e,a,"",gain,muted)) {audio_release(a);return false;}
     e->audio_inputs[slot]=a;return true;
 }
@@ -452,15 +478,15 @@ bool motive_audio_restore_missing_target(motive_engine *e,const char *id,unsigne
     for(size_t i=0;i<8;i++)if(e->audio_inputs[i]) {
         audio_input *other=e->audio_inputs[i];
         if((other->kind==kind && !strcmp(other->device,device)) ||
-           (kind>=2 && audio_is_system(other) && (kind==3 || other->kind==3)))return false;
+           ((kind==2 || kind==3) && audio_is_system(other) && (kind==3 || other->kind==3)))return false;
     }
     size_t slot=0;while(slot<8 && e->audio_inputs[slot])slot++;
     if(slot==8)return false;
     audio_input *a=calloc(1,sizeof(*a));a->slot=(unsigned)slot;a->kind=kind;
     atomic_init(&a->system_stopped,false);
     snprintf(a->id,sizeof(a->id),"%s",id);snprintf(a->device,sizeof(a->device),"%s",device);
-    audio_metrics_init(&a->metrics);
-    a->fault=kind>=2?8:1;
+    audio_metrics_init(&a->metrics);a->chain=calloc(1,sizeof(*a->chain));
+    a->fault=(kind==2 || kind==3)?8:1;
     for(int fault=1;fault<=16;fault++)if(!strcmp(e->error,audio_fault_name(fault))) {a->fault=fault;break;}
     e->audio_inputs[slot]=a;return true;
 }
@@ -484,7 +510,10 @@ bool motive_audio_rename_id(motive_engine *e,const char *old_id,const char *new_
     if(audio_find(e,new_id)) {snprintf(e->error,sizeof(e->error),"AUDIO_ID_EXISTS");return false;}
     pthread_mutex_lock(&a->metrics.lock);
     snprintf(a->id,sizeof(a->id),"%s",new_id);
-    pthread_mutex_unlock(&a->metrics.lock);return true;
+    pthread_mutex_unlock(&a->metrics.lock);
+    // Keep the sidechain name equal to the id; bindings are reset on next apply.
+    if(a->source)obs_source_set_name(a->source,new_id);
+    audio_sidechain_epoch++;return true;
 }
 static int audio_health(audio_input *a) {
     if (a->fault) return a->fault;
@@ -543,7 +572,7 @@ char *motive_audio_state(motive_engine *e) {
         audio_input *a=e->audio_inputs[i];int health=audio_health(a);
         [inputs addObject:@{@"id":@(a->id),@"instance_id":@(a->instance),@"issue":health?@(audio_fault_name(health)):[NSNull null],
             @"phase":health==0?@"ready":health==3?@"warming":health==5?@"disconnected":health==15?@"awaiting_audio":@"failed",
-            @"levels":audio_metrics_json(&a->metrics),
+            @"levels":audio_metrics_json(&a->metrics),@"processing":audio_processing_json(a),
             @"application_identity":a->kind==2?@{
                 @"checked_ns":@(a->identity_checked_ns),@"expected_pid":@(a->application_pid),
                 @"registered_instances":@(a->identity_instances),@"observed_pid":@(a->identity_observed_pid),

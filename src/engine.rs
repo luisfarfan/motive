@@ -151,6 +151,17 @@ unsafe extern "C" {
     fn motive_system_audio_sources(engine: *mut c_void) -> *mut c_char;
     fn motive_audio_rename_id(engine: *mut c_void, old: *const c_char, new: *const c_char) -> bool;
     fn motive_audio_legacy(engine: *mut c_void, device: *const c_char);
+    fn motive_audio_processing(
+        engine: *mut c_void,
+        id: *const c_char,
+        request: *const c_char,
+    ) -> bool;
+    fn motive_audio_monitoring_devices(engine: *mut c_void) -> *mut c_char;
+    fn motive_audio_set_monitoring_device(
+        engine: *mut c_void,
+        name: *const c_char,
+        id: *const c_char,
+    ) -> bool;
 }
 
 #[repr(C)]
@@ -533,6 +544,25 @@ impl Engine {
         let old = CString::new(old)?;
         let new = CString::new(new)?;
         self.checked(unsafe { motive_audio_rename_id(self.raw, old.as_ptr(), new.as_ptr()) })
+    }
+    /// H23: the request is built from the typed model in `audio::processing`.
+    pub fn audio_processing(&mut self, id: &str, request: &serde_json::Value) -> anyhow::Result<()> {
+        let id = CString::new(id)?;
+        let request = CString::new(request.to_string())?;
+        self.checked(unsafe { motive_audio_processing(self.raw, id.as_ptr(), request.as_ptr()) })
+    }
+    pub fn audio_monitoring_devices(&self) -> serde_json::Value {
+        self.overlay_json(unsafe { motive_audio_monitoring_devices(self.raw) })
+    }
+    pub fn audio_set_monitoring_device(
+        &mut self,
+        device: Option<&crate::core::audio::processing::MonitoringDevice>,
+    ) -> anyhow::Result<()> {
+        let (name, id) = device.map_or(("Default", "default"), |d| (d.name.as_str(), d.id.as_str()));
+        let (name, id) = (CString::new(name)?, CString::new(id)?);
+        self.checked(unsafe {
+            motive_audio_set_monitoring_device(self.raw, name.as_ptr(), id.as_ptr())
+        })
     }
     pub fn audio_legacy(&mut self, device: &str) -> anyhow::Result<()> {
         let device = CString::new(device)?;

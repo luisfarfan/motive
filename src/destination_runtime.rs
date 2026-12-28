@@ -186,6 +186,23 @@ impl Production {
         );
         Ok(())
     }
+    /// H23: whether a connector could save a draft destination right now.
+    pub(super) fn connector_destination_admitted(&self) -> anyhow::Result<()> {
+        self.destination_admit_edit()
+    }
+    /// H23: a platform connector fetched this ingest through the official API
+    /// and stored its key under the exact binding. Saved like a local edit: it
+    /// stays a draft, is never selected and still needs local review.
+    pub(super) fn adopt_connector_destination(
+        &mut self,
+        spec: DestinationSpec,
+    ) -> anyhow::Result<()> {
+        self.destination_admit_edit()?;
+        self.destinations
+            .transaction(|registry| registry.upsert_local(spec))?;
+        self.bump_external_revision();
+        Ok(())
+    }
     pub fn select_approved_destination(&mut self, id: Option<&str>) -> anyhow::Result<()> {
         self.destination_admit_edit()?;
         if let Some(id) = id {

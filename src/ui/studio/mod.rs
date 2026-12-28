@@ -99,6 +99,7 @@ impl Studio {
                         // The scheduler runs once per owner heartbeat, never
                         // recursively from apply() or health polling.
                         view.production.poll_show_control();
+                        view.poll_hotkeys(cx);
                         if view.poll_lifecycle(cx) {
                             return;
                         }
@@ -247,6 +248,7 @@ mod configuration;
 mod creator_packs;
 mod destinations;
 mod forms;
+mod hotkeys;
 mod lifecycle;
 mod outputs;
 #[cfg(feature = "ui-profiler")]
@@ -271,6 +273,7 @@ enum Panel {
     Recordings,
     Destinations,
     LiveDeck,
+    Hotkeys,
 }
 impl Panel {
     fn id(self) -> &'static str {
@@ -288,6 +291,7 @@ impl Panel {
             Self::Recordings => "recordings",
             Self::Destinations => "destinations",
             Self::LiveDeck => "live-deck",
+            Self::Hotkeys => "hotkeys",
         }
     }
 }

@@ -1,5 +1,7 @@
 //! Studio mode and the other studio extras on the one Production owner.
 //! One command family and one state field keep the shared core files small.
+#[path = "hotkeys.rs"]
+pub mod hotkeys;
 #[path = "replay.rs"]
 pub mod replay;
 #[path = "studio_mode.rs"]
@@ -33,26 +35,30 @@ pub enum StudioExtrasCommand {
     StopReplayBuffer,
     SaveReplay,
     RecoverReplayBuffer,
+    /// Read-only: assigning a shortcut is a local UI operation.
+    Hotkeys,
 }
 impl StudioExtrasCommand {
     pub fn query(&self) -> bool {
-        matches!(self, Self::StudioMode | Self::ReplayBuffer)
+        matches!(self, Self::StudioMode | Self::ReplayBuffer | Self::Hotkeys)
     }
 }
 /// Queries the control client may repeat after a lost reply.
 pub fn is_query(op: &str) -> bool {
-    matches!(op, "studio_mode" | "replay_buffer")
+    matches!(op, "studio_mode" | "replay_buffer" | "hotkeys")
 }
 
 #[derive(Default)]
 pub(super) struct State {
     pub(super) studio: studio_mode::StudioMode,
     pub(super) replay: ReplayBuffer,
+    pub(super) hotkeys: hotkeys::Hotkeys,
 }
 impl State {
     pub(super) fn load(directory: &Path) -> Self {
         Self {
             replay: ReplayBuffer::load(directory),
+            hotkeys: hotkeys::Hotkeys::load(directory),
             ..Self::default()
         }
     }
@@ -90,6 +96,9 @@ impl Production {
             StudioExtrasCommand::ReplayBuffer => {
                 return json!({"ok":true,"pid":std::process::id(),"revision":self.revision,"replay_buffer":self.replay_status()});
             }
+            StudioExtrasCommand::Hotkeys => {
+                return json!({"ok":true,"pid":std::process::id(),"revision":self.revision,"hotkeys":self.hotkeys_status()});
+            }
             _ => debug_assert!(!command.query()),
         }
         let result = (|| -> anyhow::Result<()> {
@@ -102,7 +111,9 @@ impl Production {
                 )?;
             }
             match command {
-                StudioExtrasCommand::StudioMode | StudioExtrasCommand::ReplayBuffer => {
+                StudioExtrasCommand::StudioMode
+                | StudioExtrasCommand::ReplayBuffer
+                | StudioExtrasCommand::Hotkeys => {
                     unreachable!()
                 }
                 StudioExtrasCommand::SetStudioMode { enabled } => self.set_studio_mode(enabled),
@@ -148,6 +159,7 @@ impl Production {
     pub(super) fn poll_studio_extras(&mut self) {
         self.poll_studio_mode();
         self.poll_replay();
+        self.poll_hotkeys();
     }
 }
 
@@ -232,6 +244,13 @@ pub fn tools() -> Vec<Value> {
             &[],
             false,
         ),
+        tool(
+            "hotkeys",
+            "Lista los atajos globales, su acción y si macOS los registró. Solo lectura: se asignan y quitan en la app.",
+            json!({}),
+            &[],
+            true,
+        ),
     ]
 }
 
@@ -253,6 +272,7 @@ mod tests {
             json!({"op":"stop_replay_buffer"}),
             json!({"op":"save_replay"}),
             json!({"op":"recover_replay_buffer"}),
+            json!({"op":"hotkeys"}),
         ] {
             assert!(
                 matches!(
@@ -284,6 +304,6 @@ mod tests {
                 "{name}"
             );
         }
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 12);
     }
 }

@@ -19,6 +19,7 @@ impl Studio {
             "recordings" => "Grabaciones",
             "destinations" => "Destinos RTMPS",
             "live-deck" => "Live Deck",
+            "hotkeys" => "Atajos globales",
             _ => "Estudio",
         };
         let mut content = col().gap(px(8.));
@@ -76,6 +77,9 @@ impl Studio {
             }
             "live-deck" => {
                 content = content.child(self.live_deck_panel(cx));
+            }
+            "hotkeys" => {
+                content = content.child(self.hotkeys_panel(cx));
             }
             "add-source" => {
                 content = content.child(self.device_picker(cx));
@@ -237,6 +241,7 @@ impl Studio {
                     && panel != "recordings"
                     && panel != "destinations"
                     && panel != "live-deck"
+                    && panel != "hotkeys"
                     && self.forms.revision != self.production.revision,
                 |d| {
                     d.child(label(

@@ -103,6 +103,15 @@ fn chip(text: &'static str, tone: Hsla) -> Div {
         .child(dot(tone))
         .child(text)
 }
+/// One line on how the platform lets a local app connect.
+fn summary(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Twitch => "Código de dispositivo oficial · sin secreto",
+        Platform::Youtube => "OAuth oficial de escritorio con PKCE · secreto opcional",
+        Platform::Kick => "OAuth oficial con PKCE · Kick exige el «client secret» de tu app",
+        Platform::Tiktok => "Sin API oficial para apps locales · clave manual",
+    }
+}
 fn note(text: impl Into<SharedString>, color: Hsla) -> Div {
     div()
         .text_size(px(11.))
@@ -375,7 +384,7 @@ impl Studio {
         let closing = self.production.shutdown_requested
             || self.production.status()["output_lifecycle"]["shutdown_pending"] == true;
         let mut body = col().gap(px(12.)).child(label(
-            "Conecta tu cuenta y Motive obtiene el servidor y la clave de emisión por la API oficial de la plataforma. Los permisos y las claves se guardan solo en el llavero de este Mac; ni la CLI ni los agentes pueden leerlos.",
+            "Motive obtiene el servidor y la clave de emisión por la API oficial de cada plataforma. Permisos y claves viven solo en el llavero de este Mac; la CLI y los agentes no pueden leerlos.",
             p.secondary,
         ));
         if let Some(code) = status["load_error"].as_str() {
@@ -450,7 +459,8 @@ impl Studio {
                             .child(platform.label()),
                     )
                     .child(chip(state, tone)),
-            );
+            )
+            .child(note(summary(platform), p.muted));
         let card = if item["test_endpoints"] == true {
             card.child(label(
                 "Esta plataforma apunta a servidores de prueba en 127.0.0.1 (config.json). No es la plataforma real.",
@@ -808,28 +818,38 @@ impl Studio {
             .disabled(closing || !ready)
             .accessibility_label(format!("Conectar cuenta de {name}"))
             .on_click(cx.listener(move |view, _, _, cx| view.connect_account(platform, cx)));
-        let unfolded = !missing.is_empty() || self.connectors_ui.setup == Some(platform);
-        if !unfolded {
-            return card
-                .child(label(
-                    format!(
-                        "Aplicación registrada: {}",
-                        item["client_id"].as_str().unwrap_or("")
-                    ),
-                    p.secondary,
-                ))
-                .child(row().flex_wrap().child(connect).child(
-                    quiet(("connector-setup", index), "Configuración").on_click(cx.listener(
-                        move |view, _, _, cx| {
-                            view.connectors_ui.setup = Some(platform);
-                            cx.notify();
-                        },
-                    )),
-                ))
-                .child(note(
-                    item["limits"].as_str().unwrap_or("").to_owned(),
-                    p.muted,
-                ));
+        if self.connectors_ui.setup != Some(platform) {
+            let caption = match (missing.contains(&"client_id"), secret_missing) {
+                (true, true) => {
+                    format!("Faltan el Client ID y el «client secret» de tu aplicación de {name}.")
+                }
+                (true, false) => format!("Falta el Client ID de tu aplicación de {name}."),
+                (false, true) => format!("Falta el «client secret» de tu aplicación de {name}."),
+                (false, false) => format!(
+                    "Aplicación registrada: {}",
+                    item["client_id"].as_str().unwrap_or("")
+                ),
+            };
+            let unfold = if missing.is_empty() {
+                quiet(("connector-setup", index), "Configuración")
+            } else {
+                control(("connector-setup", index), "Configurar")
+            }
+            .accessibility_label(format!("Configurar la aplicación de {name}"))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.connectors_ui.setup = Some(platform);
+                cx.notify();
+            }));
+            if missing.is_empty() {
+                return card
+                    .child(label(caption, p.secondary))
+                    .child(row().flex_wrap().child(connect).child(unfold));
+            }
+            return card.child(
+                row()
+                    .child(div().flex_1().min_w_0().child(label(caption, p.secondary)))
+                    .child(unfold.flex_none()),
+            );
         }
         let redirect = item["redirect_uri"].as_str().unwrap_or("").to_owned();
         let register = item["register_url"].as_str().unwrap_or("").to_owned();
@@ -941,7 +961,15 @@ impl Studio {
                         )),
                 );
         }
-        card.child(row().child(connect)).child(note(
+        card.child(row().flex_wrap().child(connect).child(
+            quiet(("connector-fold", index), "Ocultar configuración").on_click(cx.listener(
+                |view, _, _, cx| {
+                    view.connectors_ui.setup = None;
+                    cx.notify();
+                },
+            )),
+        ))
+        .child(note(
             item["limits"].as_str().unwrap_or("").to_owned(),
             p.muted,
         ))
@@ -957,6 +985,36 @@ impl Studio {
         cx: &mut Context<Self>,
     ) -> Div {
         let page = item["register_url"].as_str().unwrap_or("").to_owned();
+        let unfolded = self.connectors_ui.setup == Some(platform);
+        let actions = row()
+            .flex_wrap()
+            .child(
+                control(("connector-manual", index), "Crear destino manual").on_click(cx.listener(
+                    |view, _, window, cx| view.open_destinations_from_connectors(window, cx),
+                )),
+            )
+            .child(
+                quiet(
+                    ("connector-manual-steps", index),
+                    if unfolded {
+                        "Ocultar pasos"
+                    } else {
+                        "Ver pasos"
+                    },
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.connectors_ui.setup = (!unfolded).then_some(platform);
+                    cx.notify();
+                })),
+            );
+        if !unfolded {
+            return card
+                .child(label(
+                    "No hay conexión de cuenta: copia tú la dirección y la clave desde TikTok.",
+                    p.secondary,
+                ))
+                .child(actions);
+        }
         card.child(label(
             item["limits"].as_str().unwrap_or("").to_owned(),
             p.secondary,
@@ -967,22 +1025,13 @@ impl Studio {
                 .map(|step| label(step, p.secondary)),
         )
         .child(
-            row()
-                .flex_wrap()
-                .child(
-                    control(("connector-manual", index), "Crear destino manual").on_click(
-                        cx.listener(|view, _, window, cx| {
-                            view.open_destinations_from_connectors(window, cx)
-                        }),
-                    ),
-                )
-                .child(
-                    quiet(("connector-manual-page", index), "Abrir LIVE Producer")
-                        .icon(IconName::ExternalLink)
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.open_connector_page(&page, false, cx);
-                        })),
-                ),
+            actions.child(
+                quiet(("connector-manual-page", index), "Abrir LIVE Producer")
+                    .icon(IconName::ExternalLink)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.open_connector_page(&page, false, cx);
+                    })),
+            ),
         )
         .child(note(
             "Motive solo emite por RTMPS y admite claves con letras, números, guion, guion bajo, punto y tilde. Si TikTok entrega una dirección RTMP sin TLS o una clave con «?» o «&», no se podrá guardar.",

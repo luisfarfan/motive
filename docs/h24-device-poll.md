@@ -376,6 +376,10 @@ lo que haga el sondeo.
   vivo (cuesta energía con la app en reposo: decisión del propietario), o que
   los scripts de verificación lancen su instancia con `-NSAppSleepDisabled
   YES`, que no toca el producto.
+  Hecho después, en parte (`docs/h24-process-activity.md`): el producto declara
+  una actividad mientras captura o emite, no en reposo, y ese documento recoge
+  la guía de `-NSAppSleepDisabled YES` para los scripts. Una instancia sin nada
+  en marcha sigue entrando en la banda limitada.
 - **Rutas bajo demanda en el propietario**: el comando `devices` y la admisión
   de ventanas siguen esperando a WindowServer, LaunchServices y TCC (4,98 s en
   la banda limitada). Sacarlas del propietario cambia cuándo responde el
@@ -386,9 +390,12 @@ lo que haga el sondeo.
 - **Copia del fotograma de vista previa en el latido** (`Engine::frame`): una
   reserva grande por fotograma nuevo; en la banda limitada llegó a ocupar al
   propietario una muestra entera.
-- **Arreglo duplicado**: la rama `claude/feat-video-filters-e1791b` contiene
-  otro arreglo del mismo sondeo (`fa0bbef`, `a53fee0`) con el mismo diseño y
-  sobre las mismas líneas. Solo uno de los dos puede fusionarse.
+- **Arreglo duplicado: resuelto.** La rama `claude/feat-video-filters-e1791b`
+  llevó otro arreglo del mismo sondeo (`fa0bbef`, `a53fee0`), con el mismo
+  diseño y sobre las mismas líneas. Esa rama lo retiró y no está en `main`;
+  queda solo para comparar en la referencia local
+  `refs/backup/feat-video-filters-e1791b-device-poll` (`c7419a1`). El arreglo de
+  este documento entró en `main` con `79a87aa` y es el único.
 - **Servidor de control de un solo hilo**: un comando lento retrasa a todos
   los clientes; un `status` espera detrás de un `devices`.
 - **Cierre de la ventana controlada**: tarda decenas de segundos en salir de

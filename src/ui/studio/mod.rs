@@ -38,6 +38,7 @@ pub struct Studio {
     lifecycle: lifecycle::Lifecycle,
     recordings: recordings::RecordingsUi,
     destinations_ui: destinations::DestinationsUi,
+    connectors_ui: connectors::ConnectorsUi,
     deck_ui: show_control::DeckUi,
     studio_view: studio_mode::StudioView,
     #[cfg(feature = "ui-profiler")]
@@ -57,6 +58,7 @@ impl Studio {
         let editor = editor::Editor::new(window, cx);
         let forms = forms::Forms::new(window, cx);
         let destinations_ui = destinations::DestinationsUi::new(window, cx);
+        let connectors_ui = connectors::ConnectorsUi::new(window, cx);
         // Control wakes the same foreground owner directly. Preview cadence is
         // not a control scheduler; Production and libobs keep their ownership.
         // Rules still advance only in the heartbeat below, including with no
@@ -173,6 +175,7 @@ impl Studio {
             lifecycle: lifecycle::Lifecycle::new(window.window_handle()),
             recordings: recordings::RecordingsUi::default(),
             destinations_ui,
+            connectors_ui,
             deck_ui: show_control::DeckUi::default(),
             studio_view: studio_mode::StudioView::default(),
             #[cfg(feature = "ui-profiler")]
@@ -245,6 +248,7 @@ mod sources;
 mod workspace;
 
 mod configuration;
+mod connectors;
 mod creator_packs;
 mod destinations;
 mod formats;
@@ -276,6 +280,7 @@ enum Panel {
     Destinations,
     LiveDeck,
     Hotkeys,
+    Connectors,
 }
 impl Panel {
     fn id(self) -> &'static str {
@@ -294,6 +299,7 @@ impl Panel {
             Self::Destinations => "destinations",
             Self::LiveDeck => "live-deck",
             Self::Hotkeys => "hotkeys",
+            Self::Connectors => "connectors",
         }
     }
 }

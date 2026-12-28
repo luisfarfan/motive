@@ -2,6 +2,10 @@
 pub mod audio;
 #[path = "capture.rs"]
 pub mod capture;
+#[path = "connector_runtime.rs"]
+mod connector_runtime;
+#[path = "connectors/mod.rs"]
+pub mod connectors;
 #[path = "creator_packs.rs"]
 pub mod creator_packs;
 #[path = "destination_runtime.rs"]
@@ -269,6 +273,8 @@ pub enum Command {
         open: bool,
     },
     #[serde(untagged)]
+    Connector(connectors::ConnectorCommand),
+    #[serde(untagged)]
     Overlay(overlays::OverlayCommand),
     #[serde(untagged)]
     ShowControl(show_control::ShowControlCommand),
@@ -369,6 +375,7 @@ struct WindowBinding {
     pid: i32,
 }
 pub struct Production {
+    connectors: connectors::State,
     creator_packs: Value,
     destinations: destination_runtime::State,
     show_control: Option<show_control::State>,
@@ -415,6 +422,7 @@ impl Production {
         fs::create_dir_all(crate::paths::diagnostic_dir())?;
         create_tone()?;
         let mut p = Self {
+            connectors: connector_runtime::new_state(),
             creator_packs: json!({"phase":"not_installed"}),
             destinations: destination_runtime::State::new(),
             show_control: None,
@@ -687,6 +695,7 @@ impl Production {
     }
     pub fn poll_health(&mut self) {
         self.poll_destination_credential();
+        self.poll_connectors();
         self.recordings.poll();
         self.poll_overlays();
         self.engine.poll_audio();
@@ -764,6 +773,7 @@ impl Production {
             && !self.overlays.busy()
             && !self.recordings.busy()
             && !self.destination_credential_busy()
+            && !self.connectors.busy()
         {
             self.shutdown_requested = true;
         }
@@ -1527,6 +1537,9 @@ impl Production {
         }
         if let Command::Overlay(command) = command {
             return self.apply_overlay(command, origin);
+        }
+        if let Command::Connector(command) = command {
+            return self.apply_connector(command);
         }
         if matches!(command, Command::Status) {
             return json!({"ok":true,"state":self.status()});

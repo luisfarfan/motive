@@ -194,7 +194,8 @@ impl Studio {
                 .disabled(disabled).on_click(cx.listener(|view, _, _, cx| {
                     let result = view.production.select_approved_destination(None);
                     view.destination_result(result, "Modo receptor local seleccionado. No se inició ninguna salida.", cx);
-                })));
+                })))
+            .child(self.connectors_action(cx));
         if let Some(code) = snapshot["load_error"].as_str() {
             body = body.child(label(
                 format!("{code} · No se pudo abrir el registro privado de destinos."),

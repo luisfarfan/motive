@@ -20,6 +20,7 @@ impl Studio {
             "destinations" => "Destinos",
             "live-deck" => "Live Deck",
             "hotkeys" => "Atajos globales",
+            "connectors" => "Cuentas conectadas",
             _ => "Estudio",
         };
         let mut content = col().gap(px(8.));
@@ -80,6 +81,9 @@ impl Studio {
             }
             "hotkeys" => {
                 content = content.child(self.hotkeys_panel(cx));
+            }
+            "connectors" => {
+                content = content.child(self.connectors_panel(cx));
             }
             "add-source" => {
                 content = content.child(self.device_picker(cx));
@@ -242,6 +246,7 @@ impl Studio {
                     && panel != "destinations"
                     && panel != "live-deck"
                     && panel != "hotkeys"
+                    && panel != "connectors"
                     && self.forms.revision != self.production.revision,
                 |d| {
                     d.child(label(

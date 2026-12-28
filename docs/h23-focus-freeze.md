@@ -102,6 +102,10 @@ tres fases. Su último tramo minimizó la ventana: Motive pasó por
 restaurar, la misma fuente volvió a `receiving` sin recrearse y la grabación
 siguió detenida, como manda la política actual.
 
+Con el módulo `upstream` (`h23-minimize-upstream`) ocurrió lo mismo: fuente no
+disponible y grabación detenida. El verificador marca FAIL porque tras la parada no
+hay imagen que decodificar; las tres fases de foco previas avanzaron sin saltos.
+
 No se ensayó la «ventana controlada» de Motive («Mi producción → Abrir ventana
 controlada»): pertenece al propio proceso y no reproduce el caso externo.
 
@@ -169,5 +173,4 @@ Manager seguiría apartando la ventana capturada.
 ## 7. Verificación
 
 - `RUSTUP_TOOLCHAIN=1.99.1 cargo test --locked`: 137 pruebas, 0 fallos.
-- Sin verificar: Stage Manager encendido, RTMP, minimizar con el módulo `upstream`,
-  Mission Control a través de Motive y tomas largas. Las grabaciones duran unos 30 s.
+- Sin verificar: Stage Manager encendido, RTMP, Mission Control a través de Motive y tomas largas. Las grabaciones duran unos 30 s.

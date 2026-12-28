@@ -926,9 +926,6 @@ pub fn validate_chain<'a>(
     }
     Ok(())
 }
-pub fn any(graph: &Graph) -> bool {
-    graph.sources.iter().any(|s| !s.filters.is_empty())
-}
 /// Lowest schema able to describe the chains of `graph`: 0 without filters,
 /// 7 with the OBS-backed kinds and the blur, 8 with the virtual background kinds.
 pub fn required_version(graph: &Graph) -> u32 {
@@ -1598,7 +1595,7 @@ mod tests {
         assert!(!String::from_utf8_lossy(&legacy_bytes).contains("filters"));
         let reloaded = parse_project(&legacy_bytes).unwrap();
         assert_eq!(reloaded.version, 3);
-        assert!(!any(reloaded.graph.as_ref().unwrap()));
+        assert_eq!(required_version(reloaded.graph.as_ref().unwrap()), 0);
 
         let mut graph = Graph::default();
         let crop = add(&mut graph, "main", FilterKind::Crop);

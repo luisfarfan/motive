@@ -48,7 +48,10 @@ pub(super) struct FiltersUi {
     runtime_revision: Option<u64>,
     /// Debug builds only, see `inspect_on_launch`.
     inspect: Option<bool>,
+    virtual_background: virtual_background::Ui,
 }
+#[path = "virtual_background.rs"]
+mod virtual_background;
 struct Controls {
     signature: String,
     numbers: Vec<Number>,
@@ -664,6 +667,7 @@ impl Studio {
             self.filters_ui.runtime = self.production.engine.video_filter_state();
             self.filters_ui.runtime_revision = Some(self.production.revision);
         }
+        self.sync_virtual_background(source.as_deref(), w, cx);
         if self.filters_ui.inspect == Some(true)
             && let Some(source_id) = &source
         {

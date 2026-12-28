@@ -44,7 +44,7 @@ static bool vb_capture_target(obs_source_t *context,gs_texrender_t *into,uint32_
 /* ---------- Vision worker ---------- */
 enum {SEG_FAST=0,SEG_BALANCED=1,SEG_ACCURATE=2};
 typedef struct {
-    atomic_uint_fast64_t submitted,skipped_busy,masks,failures;
+    atomic_uint_fast64_t submitted,skipped_busy,skipped_paced,masks,failures;
     atomic_uint_fast64_t inference_ns_total,inference_ns_last,inference_ns_max;
     atomic_uint mask_width,mask_height,input_width,input_height;
 } segmenter_stats;
@@ -61,6 +61,7 @@ typedef struct {
     dispatch_queue_t _queue;
     segmenter_stats *_stats;
     atomic_bool _busy,_dead;
+    atomic_uint_fast64_t _restAfter,_finished;
     os_unfair_lock _lock;
     uint8_t *_mask;uint32_t _maskWidth,_maskHeight;uint64_t _maskStamp;BOOL _fresh;
     VNGeneratePersonSegmentationRequest *_request;VNSequenceRequestHandler *_handler;int _quality;
@@ -77,7 +78,18 @@ typedef struct {
     free(_mask);
     if(_input)CVPixelBufferRelease(_input);
 }
-- (BOOL)busy {return atomic_load(&_busy);}
+/* A matte that takes longer than a frame keeps the GPU for itself while it
+ * runs. Starting the next one at once starves the programme render (measured:
+ * `accurate` at 1080p made libobs lag frames), so such a level rests for as
+ * long as it worked: at most half of the GPU time is the matte's. */
+#define SEG_PACED_FROM_NS 40000000ULL
+#define SEG_REST_LIMIT_NS 250000000ULL
+- (BOOL)busy {
+    if(atomic_load(&_busy))return YES;
+    uint64_t rest=atomic_load(&_restAfter);
+    if(rest && os_gettime_ns()-atomic_load(&_finished)<rest) {atomic_fetch_add(&_stats->skipped_paced,1);return YES;}
+    return NO;
+}
 /* The filter owns the statistics block; after this no block touches it. */
 - (void)invalidate {
     atomic_store(&_dead,true);
@@ -106,6 +118,7 @@ typedef struct {
             if(!atomic_load(&self->_dead))[self run:input quality:quality stamp:stamp];
         }
         CVPixelBufferRelease(input);
+        atomic_store(&self->_finished,os_gettime_ns());
         atomic_store(&self->_busy,false);
     });
 }
@@ -139,6 +152,7 @@ typedef struct {
     free(old);
     atomic_fetch_add(&_stats->masks,1);atomic_fetch_add(&_stats->inference_ns_total,elapsed);
     atomic_store(&_stats->inference_ns_last,elapsed);
+    atomic_store(&_restAfter,elapsed<SEG_PACED_FROM_NS ? 0:elapsed<SEG_REST_LIMIT_NS ? elapsed:SEG_REST_LIMIT_NS);
     if(elapsed>atomic_load(&_stats->inference_ns_max))atomic_store(&_stats->inference_ns_max,elapsed);
     atomic_store(&_stats->mask_width,width);atomic_store(&_stats->mask_height,height);
 }
@@ -355,7 +369,7 @@ static NSDictionary *segmentation_state(obs_source_t *filter) {
         @"mask_width":@(atomic_load(&f->worker.mask_width)),@"mask_height":@(atomic_load(&f->worker.mask_height)),
         @"frames":@(atomic_load(&f->frames)),@"render_ns_total":@(atomic_load(&f->render_ns_total)),
         @"readbacks":@(atomic_load(&f->readbacks)),@"readback_ns_total":@(atomic_load(&f->readback_ns_total)),
-        @"submitted":@(atomic_load(&f->worker.submitted)),@"skipped_busy":@(atomic_load(&f->worker.skipped_busy)),
+        @"submitted":@(atomic_load(&f->worker.submitted)),@"skipped_busy":@(atomic_load(&f->worker.skipped_busy)),@"skipped_paced":@(atomic_load(&f->worker.skipped_paced)),
         @"masks":@(atomic_load(&f->worker.masks)),@"failures":@(atomic_load(&f->worker.failures)),
         @"inference_ns_total":@(atomic_load(&f->worker.inference_ns_total)),@"inference_ns_last":@(atomic_load(&f->worker.inference_ns_last)),
         @"inference_ns_max":@(atomic_load(&f->worker.inference_ns_max)),

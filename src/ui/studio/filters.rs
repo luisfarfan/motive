@@ -261,14 +261,17 @@ fn wrap() -> Div {
 type Target = (String, String);
 
 impl Studio {
+    /// Source of the layer shown by the inspector. The active scene is tried
+    /// first, then the others, so the section also follows an inspector that
+    /// shows a scene which is not on program.
     fn layer_source(&self) -> Option<String> {
         let graph = self.production.graph();
         let layer = self.selected_layer.as_ref()?;
-        graph
-            .scene(&graph.active_scene)
-            .ok()?
-            .layers
-            .iter()
+        let active = graph.scene(&graph.active_scene).ok();
+        active
+            .into_iter()
+            .chain(graph.scenes.iter())
+            .flat_map(|scene| scene.layers.iter())
             .find(|l| &l.id == layer)
             .map(|l| l.source_id.clone())
     }

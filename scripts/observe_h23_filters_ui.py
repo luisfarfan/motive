@@ -56,8 +56,14 @@ def windows(pid):
 
 
 def capture(pid, path):
-    candidates = [w for w in windows(pid) if w['bounds']['Width'] >= 800 and w['bounds']['Height'] >= 400]
+    deadline = time.monotonic() + 20
+    while True:   # a loaded machine may list the window a few seconds late
+        candidates = [w for w in windows(pid) if w['bounds']['Width'] >= 800 and w['bounds']['Height'] >= 400]
+        if candidates or time.monotonic() > deadline:
+            break
+        time.sleep(1)
     assert len(candidates) == 1, f'Expected one studio window of the owner: {candidates}'
+    time.sleep(1)
     subprocess.run(['/usr/sbin/screencapture', '-x', '-o', '-l', str(candidates[0]['id']), str(path)],
                    check=True, timeout=30)
     assert path.stat().st_size > 10_000, 'Empty capture'

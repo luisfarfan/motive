@@ -245,6 +245,7 @@ escribir la extensión: no se podría activar sin relajar la seguridad de la Mac
 - `native/replay-buffer.inc` se incluye justo después de `encoding.inc`.
 - Los editores usan `production.editing_scene()` en vez de la escena activa.
   Código nuevo de otras ramas que edite capas debería hacer lo mismo.
-- Rama de formatos: si cambia `output_slot` o `prepare_encoded_video`, revisar
-  `replay-buffer.inc`, que usa ambos.
+- Rama de formatos: si cambia `output_slot`, revisar `replay-buffer.inc`, que lo
+  usa. Su `replay_prepare_video` es propio y no llama a `prepare_encoded_video`:
+  un códec nuevo de grabación no llega solo al búfer.
 - Rama de transiciones: aquí no se construye ningún `TransitionConfig`.

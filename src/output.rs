@@ -195,7 +195,7 @@ pub struct OutputRuntime {
     pub native_state: u8,
 }
 impl OutputRuntime {
-    fn new(target: OutputTarget) -> Self {
+    pub(in crate::core) fn new(target: OutputTarget) -> Self {
         Self {
             target,
             attempt_id: None,

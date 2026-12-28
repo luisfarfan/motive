@@ -172,6 +172,7 @@ pub fn send(command: Value, origin: &str) -> Value {
     let query = crate::core::overlays::protocol::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::studio_extras::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::connectors::is_query(command["op"].as_str().unwrap_or(""))
+        || crate::core::multistream::protocol::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::filters::protocol::is_query(command["op"].as_str().unwrap_or(""))
         || matches!(
             command["op"].as_str(),
@@ -241,6 +242,8 @@ pub(crate) fn tool(
             | "cancel_output_target"
             | "cancel_remux"
             | "cancel_all_outputs"
+            | "stop_multistream"
+            | "stop_multistream_destination"
             | "request_shutdown"
             | "cancel_transition"
             | "remove_asset"
@@ -724,6 +727,7 @@ pub fn tools() -> Vec<Value> {
     }
     result.extend(crate::core::overlays::protocol::tools());
     result.extend(crate::core::studio_extras::tools());
+    result.extend(crate::core::multistream::protocol::tools());
     result.extend(crate::core::audio::processing::tools());
     result.extend(crate::core::connectors::tools());
     result.extend(crate::core::filters::protocol::tools());

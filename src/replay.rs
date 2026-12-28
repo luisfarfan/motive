@@ -221,6 +221,7 @@ impl Production {
     pub(in crate::core) fn outputs_status(&self, outputs: &output::OutputRegistry) -> Value {
         let mut value = json!(outputs);
         value["replay_buffer"] = self.replay_status();
+        value["multistream"] = self.multistream_status();
         value
     }
     pub(super) fn configure_replay(&mut self, config: ReplayConfig) -> anyhow::Result<()> {

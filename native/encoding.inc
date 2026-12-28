@@ -57,15 +57,7 @@ uint32_t motive_encoded_frames(motive_engine *e) {
 }
 uint32_t motive_video_skipped_frames(void) { return video_output_get_skipped_frames(obs_get_video()); }
 
-/* Initialize only the video encoder before attaching AAC. In OBS 33.0.1 the
- * flags argument is ignored; unattached audio encoders are skipped. This makes
- * auto fallback specific to video initialization, before a mux helper starts.
- * A disk/mux/audio error must never silently retry or overwrite a partial file. */
-static bool prepare_encoded_video(motive_engine *e,output_slot *s,const char *path,const char *id,obs_data_t *profile,const output_format *format,bool stream,const char *credential,const char *binding) {
-    /* Encoder initialization also overlaps the live OBS render clock. Acquire
-     * before it starts; release_output closes this scope on every failure and
-     * an automatic fallback enters here again with a fresh activity. */
-    begin_output_activity(s);
+static bool create_encoded_output(motive_engine *e,output_slot *s,const char *path,const output_format *format,bool stream,const char *credential,const char *binding) {
     obs_data_t *settings=obs_data_create();
     obs_data_set_string(settings,"path",path);
     if (stream) {
@@ -91,20 +83,38 @@ static bool prepare_encoded_video(motive_engine *e,output_slot *s,const char *pa
         obs_output_set_service(s->output,s->service);
         obs_output_set_reconnect_settings(s->output,0,1);
     }
+    return true;
+}
+/* One H.264/HEVC/AV1 policy for every encoded output, shared or not. */
+static obs_encoder_t *create_video_encoder(motive_engine *e,const char *id,obs_data_t *profile,const char *codec) {
     obs_data_t *v=obs_encoder_defaults(id);
     if (!v) v=obs_data_create();
     obs_data_set_int(v,"bitrate",obs_data_get_int(profile,"bitrate_kbps"));obs_data_set_string(v,"rate_control","CBR");
-    obs_data_set_int(v,"keyint_sec",obs_data_get_int(profile,"keyframe_seconds"));obs_data_set_string(v,"profile",!strcmp(format->codec,"hevc") ? "main":"high");
+    obs_data_set_int(v,"keyint_sec",obs_data_get_int(profile,"keyframe_seconds"));obs_data_set_string(v,"profile",!strcmp(codec,"hevc") ? "main":"high");
     bool reorder=obs_data_get_bool(profile,"frame_reordering");
     if (!strcmp(id,"obs_x264")) {
         obs_data_set_string(v,"preset","veryfast");
         if (!reorder) obs_data_set_int(v,"bf",0);
-    } else if (!strcmp(format->codec,"av1")) obs_data_set_int(v,"preset",10); /* fastest realtime */
+    } else if (!strcmp(codec,"av1")) obs_data_set_int(v,"preset",10); /* fastest realtime */
     else obs_data_set_bool(v,"bframes",reorder);
-    s->video_encoder=obs_video_encoder_create(id,"Motive video",v,NULL);
+    obs_encoder_t *encoder=obs_video_encoder_create(id,"Motive video",v,NULL);
     obs_data_release(v);
-    if (!s->video_encoder) {snprintf(e->error,sizeof(e->error),"VIDEO_ENCODER_UNAVAILABLE");return false;}
-    obs_encoder_set_video(s->video_encoder,obs_get_video());
+    if (!encoder) {snprintf(e->error,sizeof(e->error),"VIDEO_ENCODER_UNAVAILABLE");return NULL;}
+    obs_encoder_set_video(encoder,obs_get_video());
+    return encoder;
+}
+/* Initialize only the video encoder before attaching AAC. In OBS 33.0.1 the
+ * flags argument is ignored; unattached audio encoders are skipped. This makes
+ * auto fallback specific to video initialization, before a mux helper starts.
+ * A disk/mux/audio error must never silently retry or overwrite a partial file. */
+static bool prepare_encoded_video(motive_engine *e,output_slot *s,const char *path,const char *id,obs_data_t *profile,const output_format *format,bool stream,const char *credential,const char *binding) {
+    /* Encoder initialization also overlaps the live OBS render clock. Acquire
+     * before it starts; release_output closes this scope on every failure and
+     * an automatic fallback enters here again with a fresh activity. */
+    begin_output_activity(s);
+    if (!create_encoded_output(e,s,path,format,stream,credential,binding)) return false;
+    s->video_encoder=create_video_encoder(e,id,profile,format->codec);
+    if (!s->video_encoder) return false;
     obs_output_set_video_encoder(s->output,s->video_encoder);
     if (!obs_output_initialize_encoders(s->output,0)) {
         const char *reason=obs_output_get_last_error(s->output);
@@ -114,29 +124,38 @@ static bool prepare_encoded_video(motive_engine *e,output_slot *s,const char *pa
     return true;
 }
 
-static bool start_encoded(motive_engine *e,output_slot *s,const char *path,obs_data_t *profile,const output_format *format,bool stream,const char *credential,const char *binding) {
+/* The registered encoder for a policy, or NULL with an explicit error. */
+static const char *choose_video_encoder(motive_engine *e,obs_data_t *profile,const output_format *format,bool *retry_x264,bool *hardware,char *fallback,size_t fallback_size) {
     const char *policy=obs_data_get_string(profile,"encoder");
     bool automatic=!strcmp(policy,"auto");
     bool use_vt=strcmp(policy,"x264") && e->vt_h264_id[0];
     if (!automatic && !strcmp(policy,"videotoolbox") && !use_vt) {
         snprintf(e->error,sizeof(e->error),"ENCODER_UNAVAILABLE: %s",e->vt_unavailable_reason);
-        return false;
+        return NULL;
     }
     if (automatic && !use_vt)
-        snprintf(s->fallback_reason,sizeof(s->fallback_reason),"%s",e->vt_unavailable_reason);
+        snprintf(fallback,fallback_size,"%s",e->vt_unavailable_reason);
     const char *id=use_vt ? e->vt_h264_id:"obs_x264";
     /* HEVC and AV1 have one encoder each here. Changing the codec behind the
      * owner's back would not be a fallback, so these fail explicitly instead. */
     bool h264=!strcmp(format->codec,"h264");
     if (!h264) {
         use_vt=!strcmp(format->codec,"hevc");id=use_vt ? e->vt_hevc_id:e->av1_id;
-        s->fallback_reason[0]=0;
+        fallback[0]=0;
         if (!*id) {
-            snprintf(e->error,sizeof(e->error),"ENCODER_UNAVAILABLE: %s",format->codec);return false;
+            snprintf(e->error,sizeof(e->error),"ENCODER_UNAVAILABLE: %s",format->codec);return NULL;
         }
     }
+    *hardware=use_vt;*retry_x264=h264 && automatic && use_vt;
+    return id;
+}
+
+static bool start_encoded(motive_engine *e,output_slot *s,const char *path,obs_data_t *profile,const output_format *format,bool stream,const char *credential,const char *binding) {
+    bool retry_x264,use_vt;
+    const char *id=choose_video_encoder(e,profile,format,&retry_x264,&use_vt,s->fallback_reason,sizeof(s->fallback_reason));
+    if (!id) return false;
     bool ready=prepare_encoded_video(e,s,path,id,profile,format,stream,credential,binding);
-    if (!ready && h264 && automatic && use_vt && strncmp(e->error,"VIDEO_ENCODER_",14)==0) {
+    if (!ready && retry_x264 && strncmp(e->error,"VIDEO_ENCODER_",14)==0) {
         snprintf(s->fallback_reason,sizeof(s->fallback_reason),"VIDEOTOOLBOX_INITIALIZATION_FAILED");
         release_output_slot(s);
         e->error[0]=0;use_vt=false;id="obs_x264";
@@ -164,16 +183,18 @@ static bool start_encoded(motive_engine *e,output_slot *s,const char *path,obs_d
     return true;
 }
 
-static bool start_profile(motive_engine *e,output_slot *s,const char *path,const char *json,bool stream,const char *credential,const char *binding) {
-    obs_data_t *p=obs_data_create_from_json(json);
+static bool parse_profile(obs_data_t *p,bool stream,output_format *format) {
     const char *encoder=obs_data_get_string(p,"encoder");
     long long bitrate=obs_data_get_int(p,"bitrate_kbps"),keyint=obs_data_get_int(p,"keyframe_seconds");
-    bool valid=p && bitrate>=250 && bitrate<=20000 && keyint>=1 && keyint<=10 &&
+    return p && bitrate>=250 && bitrate<=20000 && keyint>=1 && keyint<=10 &&
         !strcmp(obs_data_get_string(p,"rate_control"),"cbr") &&
-        (!strcmp(encoder,"auto") || !strcmp(encoder,"videotoolbox") || !strcmp(encoder,"x264"));
+        (!strcmp(encoder,"auto") || !strcmp(encoder,"videotoolbox") || !strcmp(encoder,"x264")) &&
+        output_format_parse(p,stream,format);
+}
+static bool start_profile(motive_engine *e,output_slot *s,const char *path,const char *json,bool stream,const char *credential,const char *binding) {
+    obs_data_t *p=obs_data_create_from_json(json);
     output_format format;
-    valid=valid && output_format_parse(p,stream,&format);
-    if (!valid) {obs_data_release(p);snprintf(e->error,sizeof(e->error),"INVALID_PROFILE");return false;}
+    if (!parse_profile(p,stream,&format)) {obs_data_release(p);snprintf(e->error,sizeof(e->error),"INVALID_PROFILE");return false;}
     if (!obs_get_output_flags(format.output_id)) {
         obs_data_release(p);snprintf(e->error,sizeof(e->error),stream ? "SERVICE_UNAVAILABLE":"OUTPUT_UNAVAILABLE");return false;
     }

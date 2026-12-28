@@ -376,7 +376,7 @@ impl Production {
             pid: std::process::id(),
             revision: self.revision,
             active_scene: self.graph().active_scene.clone(),
-            output_active: self.outputs.busy(),
+            output_active: self.production_busy(),
             structural_busy: self.shutdown_pending
                 || self.shutdown_requested
                 || self.overlays.busy(),

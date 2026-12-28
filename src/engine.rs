@@ -6,6 +6,8 @@ use std::{
 
 #[path = "engine_extras.rs"]
 mod extras;
+#[path = "multistream/engine.rs"]
+pub mod multistream;
 
 unsafe extern "C" {
     fn motive_create(

@@ -144,8 +144,11 @@ static int output_slot_state(output_slot *s) {
     return obs_output_active(s->output) ? 1:2;
 }
 int motive_replay_state(motive_engine *);
+int motive_multistream_state(motive_engine *);
 int motive_output_state(motive_engine *e) {
-    int result=motive_replay_state(e);
+    int result=motive_replay_state(e),group=motive_multistream_state(e);
+    if(group==3)return 3;
+    if(group==2 || (group && !result))result=group;
     for(unsigned i=0;i<2;i++) {
         int state=output_slot_state(&e->outputs[i]);
         if(state==3)return 3;
@@ -184,6 +187,17 @@ static void release_output_slot(output_slot *s) {
 static void release_outputs(motive_engine *e) {
     for(unsigned i=0;i<2;i++)release_output_slot(&e->outputs[i]);
 }
+static void reset_output_slot(output_slot *s,bool network,bool legacy) {
+    release_output_slot(s);
+    s->bytes=0;s->frames=0;s->encoded_frames=0;s->drops=0;
+    output_trace_reset(&s->packet_trace);
+    s->stop_requested_ns=0;s->stop_returned_ns=0;s->quiescent_ns=0;
+    s->network_output=network;s->legacy_udp=legacy;s->rtmp_output=false;
+    s->pause_started_ns=0;s->paused_ns=0;
+    s->selected_encoder[0]=0;s->fallback_reason[0]=0;s->selected_hardware=false;
+    atomic_store(&s->output_started,false);atomic_store(&s->output_stopped,true);
+    atomic_store(&s->output_code,0);atomic_store(&s->started_ns,0);atomic_store(&s->stopped_ns,0);
+}
 static bool prepare_output_slot(motive_engine *e,unsigned target,bool legacy) {
     output_slot *s=&e->outputs[target];
     e->error[0]=0;
@@ -191,20 +205,10 @@ static bool prepare_output_slot(motive_engine *e,unsigned target,bool legacy) {
        (!legacy && e->outputs[1].legacy_udp && output_slot_state(&e->outputs[1]))) {
         snprintf(e->error,sizeof(e->error),"OUTPUT_BUSY");return false;
     }
-    release_output_slot(s);e->last_output=target;
-    s->bytes=0;s->frames=0;s->encoded_frames=0;s->drops=0;
-    output_trace_reset(&s->packet_trace);
-    s->stop_requested_ns=0;s->stop_returned_ns=0;s->quiescent_ns=0;
-    s->network_output=target==1 && !legacy;s->legacy_udp=legacy;s->rtmp_output=false;
-    s->pause_started_ns=0;s->paused_ns=0;
-    s->selected_encoder[0]=0;s->fallback_reason[0]=0;s->selected_hardware=false;
-    atomic_store(&s->output_started,false);atomic_store(&s->output_stopped,true);
-    atomic_store(&s->output_code,0);atomic_store(&s->started_ns,0);atomic_store(&s->stopped_ns,0);
+    reset_output_slot(s,target==1 && !legacy,legacy);e->last_output=target;
     return true;
 }
-void motive_stop_output_target(motive_engine *e,unsigned target) {
-    if(target>1)return;
-    output_slot *s=&e->outputs[target];
+static void stop_output_slot(output_slot *s) {
     // Deferred cancellation remains the owner's policy. Never force/join a
     // handshake, and never prevent stopping the other independent output.
     if(s->output && !atomic_load(&s->output_stopped) && output_slot_state(s)!=3) {
@@ -214,6 +218,9 @@ void motive_stop_output_target(motive_engine *e,unsigned target) {
         if(first)s->stop_returned_ns=os_gettime_ns();
         output_pause_finished(s,s->stop_requested_ns); /* libobs resumes before stopping */
     }
+}
+void motive_stop_output_target(motive_engine *e,unsigned target) {
+    if(target<2)stop_output_slot(&e->outputs[target]);
 }
 void motive_stop_output(motive_engine *e) {
     for(unsigned i=0;i<2;i++)motive_stop_output_target(e,i);
@@ -234,15 +241,14 @@ uint64_t motive_output_bytes(motive_engine *e) {output_slot *s=legacy_output_slo
 uint32_t motive_output_frames(motive_engine *e) {output_slot *s=legacy_output_slot(e);capture_output_metrics(s);return s->frames;}
 int motive_output_drops(motive_engine *e) {output_slot *s=legacy_output_slot(e);capture_output_metrics(s);return s->drops;}
 
-char *motive_output_info(motive_engine *e,unsigned target) {
-    if(target>1)return NULL;
-    output_slot *s=&e->outputs[target];int state=output_slot_state(s);
+static NSDictionary *output_slot_info(output_slot *s) {
+    int state=output_slot_state(s);
     capture_output_metrics(s);
     uint64_t start=atomic_load(&s->started_ns),stop=atomic_load(&s->stopped_ns);
     uint64_t end=stop ? stop:os_gettime_ns();
     uint64_t paused=output_paused_ns(s,end);
     bool paused_now=s->pause_started_ns && !stop;
-    NSDictionary *info=@{@"state":@(state),@"code":@(atomic_load(&s->output_code)),
+    return @{@"state":@(state),@"code":@(atomic_load(&s->output_code)),
         @"active_duration_ms":@(start && end>=start+paused ? (end-start-paused)/1000000:0),
         @"paused":@(paused_now),@"paused_duration_ms":@(paused/1000000),
         @"diagnostics":output_diagnostic_summary(s),
@@ -251,6 +257,10 @@ char *motive_output_info(motive_engine *e,unsigned target) {
         @"encoding":@{@"selected_id":s->selected_encoder[0] ? @(s->selected_encoder):[NSNull null],
             @"selected_hardware":@(s->selected_hardware),
             @"fallback_reason":s->fallback_reason[0] ? @(s->fallback_reason):[NSNull null]}};
+}
+char *motive_output_info(motive_engine *e,unsigned target) {
+    if(target>1)return NULL;
+    NSDictionary *info=output_slot_info(&e->outputs[target]);
     NSData *json=[NSJSONSerialization dataWithJSONObject:info options:0 error:nil];
     return strdup([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
 }

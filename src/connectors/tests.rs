@@ -433,6 +433,32 @@ fn twitch_cancel_wrong_client_and_revoked_refresh_fail_closed() {
 }
 
 #[test]
+fn a_grant_the_keychain_refuses_is_revoked_and_leaves_no_account() {
+    // An unsigned copy: Twitch grants the token but the Keychain will not keep it.
+    let (service, server) = twitch();
+    let mut rig = Rig::new(
+        Platform::Twitch,
+        &server.base,
+        Some(standins::TWITCH_CLIENT),
+        None,
+    );
+    rig.vault.fail_store.store(true, Ordering::Relaxed);
+    rig.state.start(Platform::Twitch, Work::Connect).unwrap();
+    rig.until(Platform::Twitch, |s| !s["job"]["authorization"].is_null());
+    service.0.lock().unwrap().approved = true;
+    let refused = rig.finish(Platform::Twitch);
+    assert_eq!(
+        error_code_of(&refused),
+        "CREDENTIAL_SIGNED_IDENTITY_REQUIRED"
+    );
+    assert!(refused["account"].is_null());
+    assert!(rig.vault.references().is_empty());
+    assert_eq!(service.0.lock().unwrap().revoked.len(), 1);
+    assert_eq!(server.requests("/oauth2/revoke").len(), 1);
+    rig.assert_no_secret(&["tw-access", "tw-refresh"]);
+}
+
+#[test]
 fn twitch_rejects_foreign_ingest_bad_keys_and_refused_drafts_without_leaving_keys() {
     let (service, server) = twitch();
     let mut rig = Rig::new(

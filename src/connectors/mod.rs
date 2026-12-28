@@ -423,6 +423,15 @@ impl Work {
     }
 }
 
+fn revoke(ctx: &Ctx, client: &Client, platform: Platform, tokens: &Tokens) -> anyhow::Result<()> {
+    match platform {
+        Platform::Twitch => twitch::revoke(ctx, client, tokens),
+        Platform::Youtube => youtube::revoke(ctx, client, tokens),
+        Platform::Kick => kick::revoke(ctx, client, tokens),
+        Platform::Tiktok => Ok(()),
+    }
+}
+
 /// One job on its worker thread. Errors leave as fixed codes only.
 fn run(
     ctx: &Ctx,
@@ -461,14 +470,20 @@ fn run(
                 stream_id: None,
                 broadcast: None,
             };
+            // A grant Motive cannot keep must not stay alive at the platform.
+            let abandon = |error: anyhow::Error| {
+                let _ = revoke(ctx, client, platform, &tokens);
+                error
+            };
             account.token_ref = ctx
                 .vault
-                .store_token(&account.token_binding(), &tokens.to_vault())?;
+                .store_token(&account.token_binding(), &tokens.to_vault())
+                .map_err(abandon)?;
             if account.validate().is_err() {
                 let _ = ctx
                     .vault
                     .delete(&account.token_ref, &account.token_binding());
-                anyhow::bail!("ACCOUNT_IDENTITY_INVALID");
+                return Err(abandon(anyhow::anyhow!("ACCOUNT_IDENTITY_INVALID")));
             }
             Ok(Outcome::Connected(account))
         }
@@ -556,12 +571,7 @@ fn run(
                 .vault
                 .load_token(&account.token_ref, &binding)
                 .and_then(|stored| Tokens::from_vault(&stored))
-                .and_then(|tokens| match platform {
-                    Platform::Twitch => twitch::revoke(ctx, client, &tokens),
-                    Platform::Youtube => youtube::revoke(ctx, client, &tokens),
-                    Platform::Kick => kick::revoke(ctx, client, &tokens),
-                    Platform::Tiktok => Ok(()),
-                })
+                .and_then(|tokens| revoke(ctx, client, platform, &tokens))
                 .is_ok();
             match ctx.vault.delete(&account.token_ref, &binding) {
                 Ok(()) => {}

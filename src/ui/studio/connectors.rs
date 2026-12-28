@@ -451,6 +451,14 @@ impl Studio {
                     )
                     .child(chip(state, tone)),
             );
+        let card = if item["test_endpoints"] == true {
+            card.child(label(
+                "Esta plataforma apunta a servidores de prueba en 127.0.0.1 (config.json). No es la plataforma real.",
+                p.warn,
+            ))
+        } else {
+            card
+        };
         let card = if job.is_object() {
             self.connector_progress(card, index, platform, item, now, p, cx)
         } else if connected {

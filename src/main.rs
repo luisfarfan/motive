@@ -1,3 +1,4 @@
+mod clips;
 mod control;
 mod core;
 mod diagnostics;
@@ -42,6 +43,9 @@ fn window_options(title: &str, w: f32, h: f32, cx: &App) -> WindowOptions {
     }
 }
 fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).is_some_and(|a| a == "clip-worker") {
+        return clips::worker::main();
+    }
     paths::init()?;
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).is_some_and(|a| a == "mcp") {

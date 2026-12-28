@@ -32,6 +32,15 @@ fn main() {
         .flag("-Wno-deprecated-declarations")
         .flag("-fobjc-arc")
         .compile("motive_obs_bridge");
+    // Vertical clips use the FFmpeg libraries that OBS already ships.
+    cc::Build::new()
+        .file("native/clip.c")
+        .include(root.join(".deps/obs-deps-2026-10-23-universal/include"))
+        .compile("motive_clip");
+    println!("cargo:rustc-link-search=native={}", obs.display());
+    for library in ["avformat", "avfilter", "avcodec", "avutil"] {
+        println!("cargo:rustc-link-lib=dylib={library}");
+    }
     println!("cargo:rustc-link-search=framework={}", obs.display());
     for framework in [
         "libobs",

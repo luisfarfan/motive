@@ -2,6 +2,8 @@
 pub mod audio;
 #[path = "capture.rs"]
 pub mod capture;
+#[path = "clip_runtime.rs"]
+pub mod clip_runtime;
 #[path = "connector_runtime.rs"]
 mod connector_runtime;
 #[path = "connectors/mod.rs"]
@@ -286,6 +288,8 @@ pub enum Command {
     AudioProcessing(audio::processing::ProcessingCommand),
     #[serde(untagged)]
     Filter(filters::FilterCommand),
+    #[serde(untagged)]
+    Clip(clip_runtime::ClipCommand),
 }
 // Applied after read-only queries: once either shutdown phase is reached, no
 // queued mutation may reopen an output before the owner dispatches native Quit.
@@ -386,6 +390,7 @@ pub struct Production {
     show_control_ledger: show_control::ledger::RevisionLedger,
     overlays: overlays::production::State,
     extras: studio_extras::State,
+    clip: clip_runtime::State,
     pub engine: Engine,
     audio_mixer: AudioStore,
     observed_audio: Option<audio::AudioLifecycle>,
@@ -434,6 +439,7 @@ impl Production {
             engine: Engine::new()?,
             overlays: overlays::production::State::new(data_dir())?,
             extras: studio_extras::State::load(&data_dir()),
+            clip: clip_runtime::State::load(&data_dir()),
             audio_mixer: AudioStore::default(),
             observed_audio: None,
             profiles: ProfileStore::default(),
@@ -1556,6 +1562,9 @@ impl Production {
         if let Command::Filter(command) = command {
             return self.apply_filter(command, origin);
         }
+        if let Command::Clip(command) = command {
+            return self.apply_clip(command, origin);
+        }
         if matches!(command, Command::Status) {
             return json!({"ok":true,"state":self.status()});
         }
@@ -1923,7 +1932,7 @@ impl Production {
                 }
                 Command::RequestShutdown => {
                     self.shutdown_pending = true;
-                    self.recordings.cancel_remux();
+                    self.recordings.stop_conversions();
                     self.cancel_destination_credential();
                     self.engine
                         .cancel_scene(self.engine.scene_state().operation_id)?;
@@ -1976,7 +1985,7 @@ impl Production {
                 Command::Shutdown => {
                     self.idle()?;
                     self.shutdown_pending = true;
-                    self.recordings.cancel_remux();
+                    self.recordings.stop_conversions();
                     self.cancel_destination_credential();
                     self.shutdown_requested =
                         !self.recordings.busy() && !self.destination_credential_busy();

@@ -2,6 +2,7 @@
 //! Only Motive-generated basenames inside the configured recording directory
 //! are admitted. No source, capture, encoder or media clock is owned here.
 use crate::{
+    clips::Clips,
     core::output::{OutputPhase, OutputRuntime},
     remux::{Remux, RemuxStatus},
 };
@@ -56,6 +57,10 @@ pub struct Recording {
     pub media_verified: bool,
     /// A closed MKV that `remux_recording` accepts right now.
     pub remuxable: bool,
+    /// A vertical clip made by Motive.
+    pub clip: bool,
+    /// Closed, so `create_clip` accepts it.
+    pub clippable: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -107,6 +112,7 @@ pub struct Library {
     error: Option<LibraryError>,
     remux: Remux,
     rescan: bool,
+    pub clips: Clips,
 }
 impl Library {
     pub fn new() -> Self {
@@ -121,10 +127,11 @@ impl Library {
             error: None,
             remux: Remux::default(),
             rescan: false,
+            clips: Clips::default(),
         }
     }
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.remux.busy()
+        self.pending.is_some() || self.remux.busy() || self.clips.busy()
     }
 
     /// Admission belongs to Production, which rejects this during shutdown.
@@ -160,7 +167,15 @@ impl Library {
         self.remux.cancel();
         self.rescan = false;
     }
-    fn owns(&self, output: &OutputRuntime, id: &str) -> bool {
+    /// Conversions are abandoned; an unfinished file is removed by its worker.
+    pub fn stop_conversions(&mut self) {
+        self.cancel_remux();
+        self.clips.shut_down();
+    }
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+    pub fn owns(&self, output: &OutputRuntime, id: &str) -> bool {
         output
             .path
             .as_deref()
@@ -169,6 +184,7 @@ impl Library {
 
     pub fn poll(&mut self) {
         self.rescan |= self.remux.poll();
+        self.rescan |= self.clips.poll(&self.directory);
         if self.rescan && self.pending.is_none() {
             self.rescan = false;
             let _ = self.refresh();
@@ -234,6 +250,8 @@ impl Library {
                     remuxable: entry.id.ends_with(".mkv")
                         && !(owns && output.native_busy)
                         && !self.remux.busy(),
+                    clip: is_clip(&entry.id),
+                    clippable: !(owns && output.native_busy),
                 }
             })
             .collect();
@@ -261,7 +279,16 @@ pub(crate) fn valid_id(id: &str) -> bool {
     else {
         return false;
     };
+    // Vertical clips are always MP4 and carry their kind in the name.
+    let stamp = stamp
+        .strip_suffix("-clip")
+        .filter(|_| id.ends_with(".mp4"))
+        .unwrap_or(stamp);
     (1..=24).contains(&stamp.len()) && stamp.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub(crate) fn is_clip(id: &str) -> bool {
+    valid_id(id) && id.ends_with("-clip.mp4")
 }
 
 /// Open every directory component without following symbolic links. Only a
@@ -482,8 +509,9 @@ mod tests {
     fn only_generated_basenames_can_be_revealed() {
         let f = Fixture::new();
         fs::write(f.0.join("motive-123.mkv"), b"not yet validated media").unwrap();
-        for extension in ["mkv", "mp4", "mov"] {
-            let id = format!("motive-123.{extension}");
+        for name in ["123.mkv", "123.mp4", "123.mov", "123-clip.mp4"] {
+            let id = format!("motive-{name}");
+            assert_eq!(is_clip(&id), name.contains("clip"));
             fs::write(f.0.join(&id), b"not yet validated media").unwrap();
             assert!(prepare_reveal_in(&f.0, &id).is_ok());
         }
@@ -496,6 +524,9 @@ mod tests {
             "motive-.mkv",
             "motive-12.MKV",
             "motive-12.webm",
+            "motive-12-clip.mkv",
+            "motive--clip.mp4",
+            "motive-12-clip-clip.mp4",
             "motive-12.partial.mp4",
             ".motive-12.partial.mp4",
         ] {

@@ -64,7 +64,7 @@ impl State {
     }
 }
 /// Replaces a private settings file completely or leaves the old one.
-fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub(super) fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
     let temp = path.with_extension("json.tmp");
     let mut file = std::fs::OpenOptions::new()
@@ -159,6 +159,7 @@ impl Production {
     pub(super) fn poll_studio_extras(&mut self) {
         self.poll_studio_mode();
         self.poll_replay();
+        self.poll_clips();
         self.poll_hotkeys();
     }
 }

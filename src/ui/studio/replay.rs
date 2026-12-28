@@ -119,6 +119,15 @@ impl Studio {
                     .child(
                         self.action("replay-save", "Guardar ahora", run(Extras::SaveReplay), cx)
                             .disabled(!active || slot["last_save"]["phase"] == "saving"),
+                    )
+                    .child(
+                        self.action(
+                            "replay-save-clip",
+                            "Guardar y crear clip",
+                            Command::Clip(crate::core::clip_runtime::ClipCommand::SaveReplayClip),
+                            cx,
+                        )
+                        .disabled(!active || slot["last_save"]["phase"] == "saving"),
                     ),
             )
             .child(label("Duración", p.secondary))

@@ -37,6 +37,7 @@ pub struct Studio {
     creative: creative::Creative,
     lifecycle: lifecycle::Lifecycle,
     recordings: recordings::RecordingsUi,
+    clips_ui: clips::ClipsUi,
     destinations_ui: destinations::DestinationsUi,
     connectors_ui: connectors::ConnectorsUi,
     deck_ui: show_control::DeckUi,
@@ -103,6 +104,7 @@ impl Studio {
                         // recursively from apply() or health polling.
                         view.production.poll_show_control();
                         view.poll_hotkeys(cx);
+                        view.poll_clips_ui(cx);
                         if view.poll_lifecycle(cx) {
                             return;
                         }
@@ -175,6 +177,7 @@ impl Studio {
             creative: creative::Creative::default(),
             lifecycle: lifecycle::Lifecycle::new(window.window_handle()),
             recordings: recordings::RecordingsUi::default(),
+            clips_ui: clips::ClipsUi::default(),
             destinations_ui,
             connectors_ui,
             deck_ui: show_control::DeckUi::default(),
@@ -243,6 +246,7 @@ impl Studio {
 
 mod audio;
 mod chrome;
+mod clips;
 mod creative;
 mod filters;
 mod panels;

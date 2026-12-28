@@ -22,6 +22,7 @@ from verify_h23_formats import APP, DATA, OUT, decode
 SOCKET = DATA / 'run/motive.sock'
 RECORDINGS = DATA / 'recordings'
 CYCLES = 20
+LAUNCHED = []
 
 
 def ctl(op='status', **args):
@@ -30,10 +31,13 @@ def ctl(op='status', **args):
 
 
 def launch():
-    """A plain launch: nothing is cleaned up first."""
+    """A plain launch: nothing is cleaned up first. A shell's '&' would make this
+    script, and so Motive, ignore SIGINT; Motive respects that, so undo it."""
     log = tempfile.TemporaryFile('w+')
-    process = subprocess.Popen([str(APP)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    process = subprocess.Popen([str(APP)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                               preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     process.log = log
+    LAUNCHED.append(process)
     return process
 
 
@@ -149,7 +153,10 @@ def group_second():
               'first_phase': state['outputs']['recording']['phase']}
     assert result['exit'] == 1 and 'ALREADY_RUNNING' in result['stderr'] and str(process.pid) in result['stderr'], result
     assert result['same_socket'] and state['pid'] == process.pid and result['first_phase'] == 'active', result
-    assert str(process.pid) in result['front_after'], result
+    # Behind a locked screen no application can come forward.
+    locked = 'CGSSessionScreenIsLocked"=Yes' in subprocess.run(['ioreg', '-n', 'Root', '-d1'], capture_output=True, text=True).stdout
+    result['came_forward'] = 'not checked: screen locked' if locked else str(process.pid) in result['front_after']
+    assert result['came_forward'], result
     die(process, signal.SIGTERM)
     result['media'] = decode(path, 'h264', 'aac')
     return result
@@ -242,6 +249,12 @@ if __name__ == '__main__':
     listing = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout
     assert str(APP) not in listing, 'This checkout already runs a Motive'
     for name in sys.argv[1:] or ['kill', 'term', 'second', 'race', 'signals', 'cycles']:
-        result = globals()['group_' + name]()
+        try:
+            result = globals()['group_' + name]()
+        finally:
+            for process in LAUNCHED:
+                if process.poll() is None:
+                    process.kill()
+            LAUNCHED.clear()
         (OUT / f'clean-start-{name}.json').write_text(json.dumps(result, indent=1, ensure_ascii=False))
         print(name, 'PASS', json.dumps(result, ensure_ascii=False), flush=True)

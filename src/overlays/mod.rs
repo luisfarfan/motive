@@ -1,5 +1,6 @@
 //! Bounded visual definitions. libobs owns composition, clocks and encoding.
 pub mod assets;
+pub mod caption;
 pub mod chat;
 mod presets;
 pub(super) mod production;
@@ -45,6 +46,9 @@ pub enum Definition {
     },
     Chat {
         chat: chat::Chat,
+    },
+    Caption {
+        caption: caption::Caption,
     },
 }
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -212,6 +216,7 @@ impl Definition {
                 );
             }
             Self::Chat { chat } => chat.validate()?,
+            Self::Caption { caption } => caption.validate()?,
         }
         Ok(())
     }

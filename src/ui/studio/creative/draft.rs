@@ -131,6 +131,15 @@ impl Draft {
                 (BackgroundOpacity, chat.background_opacity.to_string()),
                 (Opacity, chat.opacity.to_string()),
             ]),
+            Definition::Caption { caption } => values.extend([
+                (Width, caption.width.to_string()),
+                (Height, caption.height.to_string()),
+                (Size, caption.size.to_string()),
+                (Color, rgb(caption.color)),
+                (Background, rgb(caption.background)),
+                (BackgroundOpacity, caption.background_opacity.to_string()),
+                (Opacity, caption.opacity.to_string()),
+            ]),
         }
         let fields = values
             .into_iter()
@@ -236,6 +245,15 @@ impl Draft {
                 chat.background = rgb(Background)?;
                 chat.background_opacity = decimal(BackgroundOpacity)?;
                 chat.opacity = decimal(Opacity)?;
+            }
+            Definition::Caption { caption } => {
+                caption.width = integer(Width)?;
+                caption.height = integer(Height)?;
+                caption.size = integer(Size)?;
+                caption.color = rgb(Color)?;
+                caption.background = rgb(Background)?;
+                caption.background_opacity = decimal(BackgroundOpacity)?;
+                caption.opacity = decimal(Opacity)?;
             }
         }
         d.validate()?;

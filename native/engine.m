@@ -10,6 +10,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <VideoToolbox/VideoToolbox.h>
 #include "output-diagnostics.h"
+#include "output-timeline.h"
 #include "process-identity.h"
 
 /* Control entry points run on the main/GPUI owner. OBS owns rendering, mixing
@@ -41,6 +42,7 @@ typedef struct {
     uint32_t frames,encoded_frames;
     int drops;
     output_packet_trace packet_trace;
+    output_timeline timeline;
     bool packet_observer_registered;
     uint64_t stop_requested_ns,stop_returned_ns,quiescent_ns;
     char selected_encoder[512],fallback_reason[128];
@@ -71,6 +73,7 @@ typedef struct {
     output_slot outputs[2];
     struct studio_preview *studio_preview;
     struct replay_buffer *replay;
+    struct multistream *multistream;
     unsigned last_output;
     bool rtmp_loaded,vt_loaded;
     char vt_h264_id[512],vt_unavailable_reason[128];
@@ -272,6 +275,7 @@ uint64_t motive_busy_drops(motive_engine *e) { return atomic_load(&e->busy_drops
 #include "output-formats.inc"
 #include "encoding.inc"
 #include "replay-buffer.inc"
+#include "multistream.inc"
 
 /* Config changes are owner-only and require quiescent output workers. Reserve
  * before mutation; OBS reset can destroy video before returning failure. */
@@ -288,7 +292,7 @@ bool motive_configure_video(motive_engine *e,uint32_t width,uint32_t height,uint
     if ((size_t)width>SIZE_MAX/height/4) {snprintf(e->error,sizeof(e->error),"VIDEO_BUFFER_ALLOCATION_FAILED");return false;}
     uint8_t *next=calloc((size_t)width*height,4);
     if (!next) {snprintf(e->error,sizeof(e->error),"VIDEO_BUFFER_ALLOCATION_FAILED");return false;}
-    release_outputs(e);replay_destroy(e);
+    release_outputs(e);replay_destroy(e);multistream_destroy(e);
     if (e->preview_connected) {obs_remove_raw_video_callback(receive_frame,e);e->preview_connected=false;}
     uint32_t oldw=e->width,oldh=e->height,oldfps=e->fps;
     e->video_ready=false;e->width=width;e->height=height;e->fps=fps;
@@ -412,26 +416,46 @@ static NSString *permission_status(AVMediaType type) {
     }
 }
 #include "capture-targets.inc"
-char *motive_devices(void) {
-    NSMutableArray *cameras=[NSMutableArray array];
-    for (AVCaptureDevice *d in camera_devices()) if (d.connected)
-        [cameras addObject:@{@"id":d.uniqueID,@"name":d.localizedName}];
-    NSArray *windows=window_inventory(),*displays=capture_displays();
-    NSDictionary *object=@{@"windows":windows,@"audio":audio_inventory(),@"cameras":cameras,
-        @"displays":displays,@"applications":capture_applications(windows,displays),
-        @"screen_permission":@(CGPreflightScreenCaptureAccess()),
-        @"microphone_permission":@([permission_status(AVMediaTypeAudio) isEqualToString:@"authorized"]),
-        @"camera_permission":@([permission_status(AVMediaTypeVideo) isEqualToString:@"authorized"]),
-        @"microphone_authorization":permission_status(AVMediaTypeAudio),@"camera_authorization":permission_status(AVMediaTypeVideo)};
-    NSData *json=[NSJSONSerialization dataWithJSONObject:object options:0 error:nil];
-    return strdup([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
+/* A device query has two halves. The owner's half is the part that belongs to
+ * its thread: libobs lists the audio inputs and AppKit the screens. The other
+ * half asks other processes (WindowServer, LaunchServices, the camera services
+ * and, for the permissions, TCC). Their answers take about 0.1 s together, and
+ * seconds when the machine is busy and macOS has lowered the app's priority.
+ * It calls neither libobs nor AppKit and may run on any thread. The value
+ * passed between the halves is immutable and consumed once. */
+void *motive_devices_begin(void) {
+    return (void *)CFBridgingRetain(@{@"audio":audio_inventory(),@"displays":capture_displays()});
 }
+void motive_devices_discard(void *begun) { if (begun) CFRelease(begun); }
+char *motive_devices_finish(void *begun) {
+    if (!begun) return NULL;
+    @autoreleasepool { // A worker thread has no pool of its own.
+        NSDictionary *owner=CFBridgingRelease(begun);
+        NSMutableArray *cameras=[NSMutableArray array];
+        for (AVCaptureDevice *d in camera_devices()) if (d.connected)
+            [cameras addObject:@{@"id":d.uniqueID,@"name":d.localizedName}];
+        NSArray *windows=window_inventory(),*displays=owner[@"displays"];
+        // One TCC round trip per media type.
+        NSString *microphone=permission_status(AVMediaTypeAudio),*camera=permission_status(AVMediaTypeVideo);
+        NSDictionary *object=@{@"windows":windows,@"audio":owner[@"audio"],@"cameras":cameras,
+            @"displays":displays,@"applications":capture_applications(windows,displays),
+            @"screen_permission":@(CGPreflightScreenCaptureAccess()),
+            @"microphone_permission":@([microphone isEqualToString:@"authorized"]),
+            @"camera_permission":@([camera isEqualToString:@"authorized"]),
+            @"microphone_authorization":microphone,@"camera_authorization":camera};
+        NSData *json=[NSJSONSerialization dataWithJSONObject:object options:0 error:nil];
+        return strdup([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
+    }
+}
+// Both halves on the owner, for a command that needs the list of this moment.
+char *motive_devices(void) { return motive_devices_finish(motive_devices_begin()); }
 void motive_free(char *value) { free(value); }
 #include "overlays/sources.inc"
 #include "overlays/animation.inc"
 #include "graph.inc"
 #include "overlays/integration.inc"
 #include "overlays/chat_messages.inc"
+#include "overlays/caption_text.inc"
 #include "studio-preview.inc"
 void motive_request_permission(int kind) {
     if (kind==0) CGRequestScreenCaptureAccess();
@@ -450,7 +474,7 @@ void motive_destroy(motive_engine *e) {
         // join a network handshake on the UI thread. Process exit reclaims it.
         return;
     }
-    release_outputs(e);replay_destroy(e);
+    release_outputs(e);replay_destroy(e);multistream_destroy(e);
     if (e->preview_connected) obs_remove_raw_video_callback(receive_frame,e);
     if (obs_initialized()) {
         studio_preview_stop(e);

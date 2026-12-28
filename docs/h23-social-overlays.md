@@ -24,8 +24,8 @@ Nada de esto se ha probado con una cuenta real: solo con el simulador de Connect
    Motive no puede hacerlo ni ofrece una orden para ello.
 4. En el panel: **Añadir chat a la escena**, **Añadir alerta a la escena** (con
    las salidas detenidas) y **Activar alertas**. Usar **Probar** antes de emitir.
-5. Guardar el proyecto. **Las alertas se activan en cada inicio del estudio**;
-   el chat y la conexión vuelven solos.
+5. Guardar el proyecto. Si las alertas quedaron activas, vuelven activas en el
+   siguiente inicio al restaurar ese proyecto. **Desactivar alertas** lo olvida.
 
 `Mostrar simulados` está apagado de fábrica: una prueba hecha en Connect no
 aparece en un directo. Los botones **Probar** de Motive sí salen en el programa.
@@ -84,6 +84,12 @@ Comandos, iguales en UI, CLI y MCP: `social` (consulta), `configure_social`,
 - No hay segundo motor: cada tipo es una regla `social-<tipo>` con condiciones,
   mínimo (`amount`) y pausa de Show Control. Las demás reglas y botones se conservan.
 - Show Control exige un deck; si no hay, se crea uno con «Ocultar alerta».
+- Motive recuerda la fuente activada en `social/settings.json` y reinstala las
+  reglas cuando esa fuente existe. Es un ajuste del estudio, no del proyecto. Un
+  Live Deck restaurado sigue sin activarse solo: las alertas esperan a que una
+  persona lo active y el panel lo dice.
+- Cambiar el estilo del chat durante una animación se aplaza y se aplica al
+  terminar (`pending`), con aviso en el panel. Antes se rechazaba.
 - La cola solo ordena: envía la siguiente cuando la anterior terminó y su widget
   salió de pantalla. Guarda 50, y descarta tras 120 s de espera.
 - Si la plataforma no publica el valor de un regalo, la cantidad es desconocida:
@@ -112,12 +118,13 @@ La primera grabación pasó las comprobaciones automáticas pero los fotogramas
 mostraron un fallo: mensajes antiguos volvían a entrar como nuevos. Se corrigió
 y el script comprueba ahora el orden en pantalla.
 
-`scripts/verify_h23_social_studio.py`: 16 comprobaciones de errores, mínimo,
-pausa, ráfaga de 60 mensajes, desactivación, deck propio de una persona y MCP,
+`scripts/verify_h23_social_studio.py`: 21 comprobaciones de errores, mínimo,
+pausa, ráfaga de 60 mensajes, cambio de estilo durante una alerta, tres inicios
+seguidos, desactivación, deck propio de una persona y MCP,
 más dos capturas del panel. Encontró que una desactivación rechazada vaciaba la
 cola; corregido.
 
-`cargo test --locked`: 242 en Motive; todas las pruebas de `show-control`.
+`cargo test --locked`: 276 en Motive (tras fusionar `main`); todas las pruebas de `show-control`.
 
 ## 5. Sin verificar o limitado
 

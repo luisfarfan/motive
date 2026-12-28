@@ -189,6 +189,11 @@ impl Production {
             .ok_or_else(|| anyhow::anyhow!("ENDPOINT_REQUIRED"))
     }
     fn destination_admit_edit(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.multistream_busy(), "OUTPUT_BUSY");
+        self.destination_admit()
+    }
+    /// A destination may join a running multistream; editing one waits for it.
+    fn destination_admit(&self) -> anyhow::Result<()> {
         self.destinations.available()?;
         anyhow::ensure!(
             !self.shutdown_pending && !self.shutdown_requested,
@@ -264,6 +269,60 @@ impl Production {
             .transaction(|registry| registry.remove_local(id))?;
         self.bump_external_revision();
         Ok(())
+    }
+    pub(super) fn approved_destination(&self, id: &str) -> anyhow::Result<DestinationSpec> {
+        self.destinations.available()?;
+        Ok(self.destinations.registry.approved(id)?.clone())
+    }
+    /// Opaque Keychain access for one selected destination; reads no secret.
+    pub(super) fn check_group_destination(&mut self, id: &str) -> anyhow::Result<()> {
+        self.destination_admit()?;
+        let check = self.destination_credential_check(self.destinations.registry.approved(id)?);
+        self.destinations.registry.preflight(id, check).map(drop)
+    }
+    fn owner_revision(&self) -> OwnerRevision {
+        OwnerRevision {
+            pid: std::process::id(),
+            revision: self.revision,
+        }
+    }
+    pub(super) fn prepare_group_start(
+        &self,
+        members: Vec<group::GroupMember>,
+    ) -> anyhow::Result<group::GroupStartRequest> {
+        self.destination_admit()?;
+        self.destinations.registry.prepare_group_start(
+            self.owner_revision(),
+            members,
+            self.destinations.now(),
+        )
+    }
+    pub(super) fn authorize_group_start(
+        &mut self,
+        request: group::GroupStartRequest,
+        current: &[group::GroupMember],
+    ) -> anyhow::Result<Vec<group::GroupMember>> {
+        self.destination_admit()?;
+        // Read the Keychain first: the registry is borrowed while it decides.
+        let checks: Vec<_> = current
+            .iter()
+            .filter_map(|member| match &member.target {
+                group::GroupTarget::Approved(spec) => {
+                    Some((spec.id.clone(), self.destination_credential_check(spec)))
+                }
+                group::GroupTarget::Local(_) => None,
+            })
+            .collect();
+        let owner = self.owner_revision();
+        let now = self.destinations.now();
+        self.destinations
+            .registry
+            .authorize_group_start(request, owner, current, now, |spec| {
+                checks
+                    .iter()
+                    .find(|(id, _)| *id == spec.id)
+                    .map_or(CredentialCheck::Missing, |(_, check)| *check)
+            })
     }
     fn destination_credential_check(&self, destination: &DestinationSpec) -> CredentialCheck {
         let Some(reference) = &destination.credential_ref else {

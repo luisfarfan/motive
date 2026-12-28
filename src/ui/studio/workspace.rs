@@ -11,6 +11,8 @@ impl Render for Studio {
         self.sync_mixer_controls(&status, window, cx);
         self.sync_filter_controls(window, cx);
         self.open_social_on_launch(window, cx);
+        self.inspect_multistream_on_launch(window, cx);
+        self.open_captions_on_launch(cx);
         let bounds = window.viewport_size();
         let width = f32::from(bounds.width);
         let height = f32::from(bounds.height);
@@ -38,9 +40,7 @@ impl Render for Studio {
         let issues = status["issues"].as_array().is_some_and(|a| !a.is_empty())
             || status["recovery_required"] == true
             || video_fault;
-        let active = crate::core::output::OutputTarget::ALL
-            .iter()
-            .any(|target| status["outputs"][target.name()]["phase"] == "active");
+        let active = multistream::on_air(&status);
         let encoder = self.output_encoder_summary(&status);
         div().id("studio").track_focus(&self.focus).on_key_down(cx.listener(Self::editor_key)).on_mouse_move(cx.listener(|v,e,_,cx|v.drag_move(e,cx))).on_mouse_up(MouseButton::Left,cx.listener(|v,_,_,cx|v.end_drag(cx))).on_mouse_up_out(MouseButton::Left,cx.listener(|v,_,_,cx|v.end_drag(cx))).size_full().flex().flex_col().bg(p.shell).text_color(p.ink).text_size(px(metrics::BODY))
             .child(self.header(&status,cx))

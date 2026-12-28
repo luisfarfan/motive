@@ -1,5 +1,9 @@
 #[path = "audio.rs"]
 pub mod audio;
+#[path = "caption_runtime.rs"]
+mod caption_runtime;
+#[path = "captions/mod.rs"]
+pub mod captions;
 #[path = "capture.rs"]
 pub mod capture;
 #[path = "clip_runtime.rs"]
@@ -18,6 +22,8 @@ pub mod destinations;
 pub mod formats;
 #[path = "filters/mod.rs"]
 pub mod filters;
+#[path = "multistream/mod.rs"]
+pub mod multistream;
 #[path = "output.rs"]
 pub mod output;
 #[path = "output_runtime.rs"]
@@ -291,11 +297,15 @@ pub enum Command {
     #[serde(untagged)]
     StudioExtras(studio_extras::StudioExtrasCommand),
     #[serde(untagged)]
+    Multistream(multistream::MultistreamCommand),
+    #[serde(untagged)]
     AudioProcessing(audio::processing::ProcessingCommand),
     #[serde(untagged)]
     Filter(filters::FilterCommand),
     #[serde(untagged)]
     Social(social::SocialCommand),
+    #[serde(untagged)]
+    Caption(captions::CaptionCommand),
     #[serde(untagged)]
     Clip(clip_runtime::ClipCommand),
 }
@@ -399,7 +409,9 @@ pub struct Production {
     overlays: overlays::production::State,
     extras: studio_extras::State,
     social: social::State,
+    captions: caption_runtime::State,
     clip: clip_runtime::State,
+    multistream: multistream::State,
     pub engine: Engine,
     audio_mixer: AudioStore,
     observed_audio: Option<audio::AudioLifecycle>,
@@ -450,7 +462,9 @@ impl Production {
             overlays: overlays::production::State::new(data_dir())?,
             extras: studio_extras::State::load(&data_dir()),
             social: social_runtime::new_state(),
+            captions: caption_runtime::State::load(&data_dir()),
             clip: clip_runtime::State::load(&data_dir()),
+            multistream: multistream::State::load(&data_dir()),
             audio_mixer: AudioStore::default(),
             observed_audio: None,
             profiles: ProfileStore::default(),
@@ -514,13 +528,13 @@ impl Production {
         if outputs.recovery_required() {
             recovery_sources.insert("output".into());
         }
-        json!({"pid":std::process::id(),"revision":self.revision,"project":self.project,"audio_mixer":self.audio_mixer_status(),"overlays":self.overlay_status(),"video_filters":self.video_filter_status(),"destinations":self.destinations_status(),"show_control":self.show_control_status(),"creator_packs":self.creator_packs_status(),"social":self.social_status(),"studio_mode":self.studio_mode_status(),"encoding":if legacy.is_some(){self.encoding_status(&outputs)}else{Value::Null},"output_configuration":self.output_configuration(),"issues":self.issues,
+        json!({"pid":std::process::id(),"revision":self.revision,"project":self.project,"audio_mixer":self.audio_mixer_status(),"overlays":self.overlay_status(),"video_filters":self.video_filter_status(),"destinations":self.destinations_status(),"show_control":self.show_control_status(),"creator_packs":self.creator_packs_status(),"social":self.social_status(),"captions":self.captions_status(),"studio_mode":self.studio_mode_status(),"encoding":if legacy.is_some(){self.encoding_status(&outputs)}else{Value::Null},"output_configuration":self.output_configuration(),"issues":self.issues,
             "recovery_required":self.recovery.required() || outputs.recovery_required(),"recovery_sources":recovery_sources,"last_fault":self.last_fault,
             "capture_recovery":{"safe_scene_id":self.project.capture_safe_scene,"fallback_attempted":self.capture_fallback_attempted,"fallback_armed":self.project.capture_safe_scene.is_some() && (!self.capture_fallback_attempted || self.capture_fallback_rearmed),"attempt_count":self.capture_fallback_attempt_count,"operation_id":self.capture_fallback_operation,"automatic_source_restart":false},
             "sources":self.source_health,"window_id":self.window_id,"output":legacy.map_or("multiple", |slot|slot.legacy_state()),
             "output_code":legacy.map(|slot|slot.failure.as_ref().and_then(|f|f.native_code).unwrap_or(0)),
             "transition_configuration":self.transition,"transition":self.engine.scene_state(),
-            "output_lifecycle":{"native_busy":outputs.busy() || self.replay().busy(),"cancel_requested":OutputTarget::ALL.iter().any(|t|outputs.get(*t).cancel_requested && outputs.get(*t).native_busy),"cancel_deferred":OutputTarget::ALL.iter().any(|t|outputs.get(*t).cancel_deferred),"shutdown_pending":self.shutdown_pending,"shutdown_requested":self.shutdown_requested,"recordings_busy":self.recordings.busy()},
+            "output_lifecycle":{"native_busy":outputs.busy() || self.replay().busy() || self.multistream_busy(),"cancel_requested":OutputTarget::ALL.iter().any(|t|outputs.get(*t).cancel_requested && outputs.get(*t).native_busy),"cancel_deferred":OutputTarget::ALL.iter().any(|t|outputs.get(*t).cancel_deferred),"shutdown_pending":self.shutdown_pending,"shutdown_requested":self.shutdown_requested,"recordings_busy":self.recordings.busy()},
             "output_failure":legacy.and_then(|slot|slot.failure.as_ref()),"output_path":legacy.and_then(|slot|slot.path.as_ref()),
             "output_contract_version":1,"outputs":self.outputs_status(&outputs),"process_activity":self.process_activity,
             "last_action":self.last_action,"libobs":self.engine.version(),"width":self.engine.width,"height":self.engine.height,"fps":self.engine.fps,"video":self.video_status(),"stats":stats})
@@ -609,7 +623,7 @@ impl Production {
             "streaming":{"host":"127.0.0.1","port_min":1024,"path":"/live/motive","transport":output::Transport::ALL,
                 "rtmps_validation":"system_trust_required; trusted media delivery not yet verified",
                 "credentials_supported":true,"credential_storage":"macos_keychain","credential_transport":{"local":["rtmps"],"approved_destination":["rtmps","srt","whip"]},
-                "credential_logging":"freeform_obs_logs_suppressed_after_first_use","public_destinations":false},"simultaneous_outputs":2,"targets":["recording","streaming"],"encoder_sharing":false,"composition_shared":true,"output_contract_version":1,"cancel_connecting_supported":false,
+                "credential_logging":"freeform_obs_logs_suppressed_after_first_use","public_destinations":false},"simultaneous_outputs":2,"targets":["recording","streaming"],"encoder_sharing":false,"multistream":multistream::capabilities(),"composition_shared":true,"output_contract_version":1,"cancel_connecting_supported":false,
                 "deferred_cancellation_supported":true,"rtmp_lifecycle":"obs-33.0.1-pinned-joinable-workers"})
     }
     fn preflight(&self, target: OutputTarget) -> anyhow::Result<()> {
@@ -622,6 +636,10 @@ impl Production {
         self.scene_quiescent()?;
         let outputs = self.output_snapshot();
         outputs.get(target).can_start()?;
+        anyhow::ensure!(
+            target != OutputTarget::Streaming || !self.multistream_busy(),
+            "OUTPUT_BUSY: hay una transmisión simultánea en curso"
+        );
         anyhow::ensure!(
             !(outputs.streaming.native_busy
                 && outputs.streaming.kind == Some(output::OutputKind::LocalStream)),
@@ -749,7 +767,7 @@ impl Production {
         let faults = self.faults_from(&self.source_health);
         self.issues = faults.iter().map(|(_, c)| c.clone()).collect();
         self.poll_outputs();
-        if !self.outputs.busy() {
+        if !self.production_busy() {
             self.capture_fallback_attempted = false;
             self.capture_fallback_rearmed = false;
             self.capture_fallback_attempt_count = 0;
@@ -773,10 +791,10 @@ impl Production {
                 .flatten()
                 .any(capture::confirmed_failure));
         if unhandled
-            && self.outputs.busy()
-            && OutputTarget::ALL
-                .iter()
-                .any(|t| self.outputs.get(*t).native_busy && !self.outputs.get(*t).cancel_requested)
+            && (self.multistream_running()
+                || OutputTarget::ALL.iter().any(|t| {
+                    self.outputs.get(*t).native_busy && !self.outputs.get(*t).cancel_requested
+                }))
         {
             self.cancel_all_outputs();
             self.recovery
@@ -796,6 +814,7 @@ impl Production {
             && !self.recordings.busy()
             && !self.destination_credential_busy()
             && !self.connectors.busy()
+            && !self.captions.busy()
         {
             self.shutdown_requested = true;
         }
@@ -831,6 +850,7 @@ impl Production {
             || !OutputTarget::ALL
                 .iter()
                 .any(|t| self.outputs.get(*t).phase == output::OutputPhase::Active)
+                && !self.multistream_active()
         {
             return false;
         }
@@ -1362,7 +1382,7 @@ impl Production {
             anyhow::ensure!(!self.engine.overlay_animation_busy(), "ANIMATION_BUSY");
             let before = self.engine.scene_state();
             let rearm = self.capture_fallback_attempted
-                && self.outputs.busy()
+                && self.production_busy()
                 && !before.busy()
                 && self
                     .project
@@ -1560,6 +1580,9 @@ impl Production {
         if let Command::StudioExtras(command) = command {
             return self.apply_studio_extras(command, origin);
         }
+        if let Command::Multistream(command) = command {
+            return self.apply_multistream(command, origin);
+        }
         if matches!(&command, Command::Overlay(overlay) if !overlay.query())
             && let Err(e) =
                 admit_shutdown_mutation(&command, self.shutdown_pending, self.shutdown_requested)
@@ -1577,6 +1600,9 @@ impl Production {
         }
         if let Command::Social(command) = command {
             return self.apply_social(command, origin);
+        }
+        if let Command::Caption(command) = command {
+            return self.apply_captions(command, origin);
         }
         if let Command::Clip(command) = command {
             return self.apply_clip(command, origin);
@@ -1958,6 +1984,7 @@ impl Production {
                     // worker; State::drop must not join a live job on the UI thread.
                     if !self.output_snapshot().busy()
                         && !self.replay().busy()
+                        && !self.multistream_busy()
                         && !self.overlays.busy()
                         && !self.recordings.busy()
                         && !self.destination_credential_busy()
@@ -2004,7 +2031,9 @@ impl Production {
                     self.recordings.stop_conversions();
                     self.cancel_destination_credential();
                     self.shutdown_requested =
-                        !self.recordings.busy() && !self.destination_credential_busy();
+                        !self.recordings.busy()
+                            && !self.destination_credential_busy()
+                            && !self.captions.busy();
                 }
                 Command::SetTestWindow { open } => {
                     self.test_window_request = Some(open);
@@ -2028,7 +2057,8 @@ impl Production {
                 | Command::CredentialStatus { .. }
                 | Command::PreflightOutput { .. }
                 | Command::ShowControl(_)
-                | Command::StudioExtras(_) => unreachable!(),
+                | Command::StudioExtras(_)
+                | Command::Multistream(_) => unreachable!(),
                 graph_command => self.graph_command(graph_command)?,
             }
             Ok(())

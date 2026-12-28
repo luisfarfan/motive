@@ -6,7 +6,7 @@
  */
 #include <sys/stat.h>
 
-enum overlay_native_kind { OV_TEXT, OV_IMAGE, OV_VIDEO, OV_SHAPE, OV_WIDGET, OV_CHAT };
+enum overlay_native_kind { OV_TEXT, OV_IMAGE, OV_VIDEO, OV_SHAPE, OV_WIDGET, OV_CHAT, OV_CAPTION };
 enum overlay_widget_kind { OV_LOWER_THIRD, OV_COUNTDOWN, OV_ALERT };
 enum overlay_chat_style { CHAT_CARDS, CHAT_PANEL, CHAT_MINIMAL };
 typedef struct {
@@ -15,6 +15,12 @@ typedef struct {
     bool show_platform;
     double background_opacity;
 } overlay_chat_config;
+enum overlay_caption_style { CAPTION_BOX, CAPTION_BAND, CAPTION_OUTLINE };
+typedef struct {
+    enum overlay_caption_style style;
+    uint32_t width, height, size, max_lines, color, background;
+    double background_opacity;
+} overlay_caption_config;
 struct overlay_chat;
 typedef struct {
     enum overlay_native_kind kind;
@@ -27,6 +33,7 @@ typedef struct {
     uint64_t duration_ms;
     char text[4097], subtitle[4097], font[32], asset_id[128], asset_path[4096];
     overlay_chat_config chat;
+    overlay_caption_config caption;
 } overlay_native_config;
 typedef struct {
     pthread_mutex_t lock;
@@ -86,6 +93,7 @@ static bool overlay_bool(id value, bool *out) {
     *out=[value boolValue]; return true;
 }
 #include "chat.inc"
+#include "caption.inc"
 static bool overlay_parse(obs_data_t *settings, overlay_native_config *c) {
     memset(c,0,sizeof(*c)); c->opacity=1; c->background_opacity=1;
     const char *json=obs_data_get_string(settings,"definition");
@@ -100,6 +108,7 @@ static bool overlay_parse(obs_data_t *settings, overlay_native_config *c) {
     else if ([kind isEqual:@"shape"]) c->kind=OV_SHAPE;
     else if ([kind isEqual:@"widget"]) c->kind=OV_WIDGET;
     else if ([kind isEqual:@"chat"]) {c->kind=OV_CHAT;d=d[@"chat"];if (!overlay_chat_parse(d,&c->chat)) return false;}
+    else if ([kind isEqual:@"caption"]) {c->kind=OV_CAPTION;d=d[@"caption"];if (!overlay_caption_parse(d,&c->caption)) return false;}
     else return false;
     if (c->kind==OV_WIDGET) {
         if (![d[@"widget"] isKindOfClass:[NSDictionary class]]) return false;
@@ -312,6 +321,7 @@ static void overlay_update(void *data,obs_data_t *settings) {
     bool initial=!o->initialized,loop_changed=o->config.looping!=c.looping;
     bool text_changed=initial || strcmp(o->config.text,c.text) || strcmp(o->config.subtitle,c.subtitle) || strcmp(o->config.font,c.font) || o->config.size!=c.size || o->config.color!=c.color || o->config.width!=c.width || o->config.height!=c.height || o->config.outline!=c.outline;
     if (c.kind==OV_CHAT && o->chat && memcmp(&c.chat,&o->config.chat,sizeof(c.chat))) overlay_chat_reset_locked(o->chat);
+    if (c.kind==OV_CAPTION && o->chat && memcmp(&c.caption,&o->config.caption,sizeof(c.caption))) overlay_chat_reset_locked(o->chat);
     overlay_advance_locked(o,os_gettime_ns());
     if (initial) {
         o->visible=c.kind!=OV_WIDGET || c.widget==OV_COUNTDOWN;
@@ -413,6 +423,8 @@ static void overlay_contents(overlay_native *o,const overlay_native_config *c) {
         overlay_child_draw(o->children[0],0,0,c->width,c->height,1,true);
     } else if (c->kind==OV_CHAT) {
         overlay_chat_draw(o,c);
+    } else if (c->kind==OV_CAPTION) {
+        overlay_caption_draw(o);
     } else if (c->kind==OV_SHAPE) {
         float border=c->border_set?(float)c->border_width:0;
         if (c->circle) {
@@ -546,7 +558,7 @@ static NSDictionary *overlay_source_state(obs_source_t *source) {
     const char *health=overlay_source_health(source);
     pthread_mutex_lock(&o->lock);uint64_t now=os_gettime_ns();overlay_advance_locked(o,now);
     overlay_native_config c=o->config;float appearance=overlay_appearance_locked(o,now);
-    const char *kind=c.kind==OV_TEXT?"text":c.kind==OV_IMAGE?"image":c.kind==OV_VIDEO?"video":c.kind==OV_SHAPE?"shape":c.kind==OV_CHAT?"chat":"widget";
+    const char *kind=c.kind==OV_TEXT?"text":c.kind==OV_IMAGE?"image":c.kind==OV_VIDEO?"video":c.kind==OV_SHAPE?"shape":c.kind==OV_CHAT?"chat":c.kind==OV_CAPTION?"caption":"widget";
     const char *phase=overlay_phase_locked(o,now,appearance);uint64_t remaining=0;
     if (c.kind==OV_WIDGET && c.widget==OV_COUNTDOWN) remaining=o->timer_remaining_ns/1000000ull;
     if (c.kind==OV_WIDGET && c.widget==OV_ALERT && o->alert_deadline_ns) remaining=(o->alert_deadline_ns>now?o->alert_deadline_ns-now:0)/1000000ull;

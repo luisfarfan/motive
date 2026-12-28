@@ -4,12 +4,16 @@ use std::{
     rc::Rc,
 };
 
+#[path = "engine_captions.rs"]
+mod captions;
 #[path = "engine_chat.rs"]
 mod chat;
 #[path = "engine_extras.rs"]
 mod extras;
 #[path = "engine_probe.rs"]
 mod probe;
+#[path = "multistream/engine.rs"]
+pub mod multistream;
 
 unsafe extern "C" {
     fn motive_create(
@@ -130,6 +134,9 @@ unsafe extern "C" {
     fn motive_video_info(engine: *mut c_void) -> *mut c_char;
     fn motive_invalidate_video(engine: *mut c_void);
     fn motive_devices() -> *mut c_char;
+    fn motive_devices_begin() -> *mut c_void;
+    fn motive_devices_finish(begun: *mut c_void) -> *mut c_char;
+    fn motive_devices_discard(begun: *mut c_void);
     fn motive_free(value: *mut c_char);
     fn motive_capture_width(engine: *mut c_void) -> u32;
     fn motive_request_permission(kind: i32);
@@ -210,6 +217,35 @@ pub struct CredentialEnrollmentResult {
     pub terminal: bool,
     pub cancel_requested: bool,
     pub credential_ref: Option<String>,
+}
+
+/// The owner's half of a device query (`native/engine.m`): the libobs audio
+/// inventory and the AppKit screens, already read. Finishing it waits for
+/// other processes, about 0.1 s and sometimes seconds, so the periodic poll
+/// finishes it on a worker. Dropping it unfinished releases it.
+pub struct DeviceQuery(*mut c_void);
+// SAFETY: an immutable Foundation value with a single owner; `finish` consumes
+// it and calls neither libobs nor AppKit.
+unsafe impl Send for DeviceQuery {}
+impl DeviceQuery {
+    pub fn finish(self) -> serde_json::Value {
+        let begun = std::mem::ManuallyDrop::new(self).0;
+        devices_value(unsafe { motive_devices_finish(begun) })
+    }
+}
+impl Drop for DeviceQuery {
+    fn drop(&mut self) {
+        unsafe { motive_devices_discard(self.0) };
+    }
+}
+fn devices_value(raw: *mut c_char) -> serde_json::Value {
+    if raw.is_null() {
+        return serde_json::json!({});
+    }
+    let value =
+        serde_json::from_slice(unsafe { CStr::from_ptr(raw) }.to_bytes()).unwrap_or_default();
+    unsafe { motive_free(raw) };
+    value
 }
 
 /// Main-thread owner. Rc marker intentionally prevents Send/Sync.
@@ -505,15 +541,14 @@ impl Engine {
         self.fps = video.fps;
         Ok(())
     }
+    /// The whole query on the owner, for a command or a click that needs the
+    /// list of this moment. Not for a timer: see `device_query`.
     pub fn devices(&self) -> serde_json::Value {
-        let raw = unsafe { motive_devices() };
-        if raw.is_null() {
-            return serde_json::json!({});
-        }
-        let value =
-            serde_json::from_slice(unsafe { CStr::from_ptr(raw) }.to_bytes()).unwrap_or_default();
-        unsafe { motive_free(raw) };
-        value
+        devices_value(unsafe { motive_devices() })
+    }
+    /// Only the owner's half; the caller finishes it off this thread.
+    pub fn device_query(&self) -> DeviceQuery {
+        DeviceQuery(unsafe { motive_devices_begin() })
     }
     pub fn audio_add(
         &mut self,

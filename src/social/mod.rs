@@ -13,7 +13,7 @@ use event::SocialEvent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
 };
 
@@ -114,6 +114,10 @@ pub struct Settings {
     pub show_simulated: bool,
     pub hide_commands: bool,
     pub alerts: Preferences,
+    /// The alert source the person activated. Alerts return with it on the
+    /// next start; deactivating them forgets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alerts_source: Option<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -123,6 +127,7 @@ impl Default for Settings {
             show_simulated: false,
             hide_commands: true,
             alerts: alerts::defaults(),
+            alerts_source: None,
         }
     }
 }
@@ -169,6 +174,10 @@ pub struct State {
     pub queue: Queue,
     /// Preferences changed while a job was running; applied when it ends.
     pub rules_pending: bool,
+    /// Remembered activation not applied yet: its project may not be open.
+    pub resume: Option<String>,
+    /// Chat styles chosen during an animation, applied when it ends.
+    pub styles: BTreeMap<String, ChatStyle>,
     pub blocked: Option<String>,
     pub last_failure: Option<String>,
 }
@@ -188,6 +197,7 @@ impl State {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Settings::default(), None),
             Err(_) => (Settings::default(), Some("SOCIAL_SETTINGS_UNREADABLE")),
         };
+        let resume = settings.alerts_source.clone();
         let mut state = Self {
             directory,
             socket,
@@ -200,6 +210,8 @@ impl State {
             counters: Counters::default(),
             queue: Queue::default(),
             rules_pending: false,
+            resume,
+            styles: BTreeMap::new(),
             blocked: None,
             last_failure: None,
         };
@@ -367,6 +379,8 @@ pub fn explain(code: &str) -> &'static str {
         "SHOW_CONTROL_SESSION_LIMIT" => {
             "Hay demasiados historiales de Live Deck guardados. Archiva los antiguos de la carpeta show-control."
         }
+        "ANIMATION_BUSY" => "Una alerta se está animando. Espera un segundo y vuelve a intentarlo.",
+        "TRANSITION_BUSY" => "Hay una transición en curso. Espera a que termine.",
         "SHUTDOWN_PENDING" => "El estudio se está cerrando.",
         "OUTPUT_BUSY" => "Detén la grabación o la emisión para añadir fuentes.",
         _ => "No se pudo completar. Revisa el estado y vuelve a intentarlo.",
@@ -402,7 +416,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "set_chat_style",
-            "Cambia el estilo y los colores de una fuente de chat. Conserva tamaño y límites; para el resto usa update_overlay.",
+            "Cambia el estilo y los colores de una fuente de chat. Conserva tamaño y límites; para el resto usa update_overlay. Durante una animación responde pending=true y lo aplica al terminar.",
             json!({"source_id":id,"style":style}),
             &["source_id", "style"],
             false,
@@ -442,14 +456,14 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "activate_social_alerts",
-            "Añade las reglas de alerta a Show Control para esa fuente. Conserva las demás reglas y botones. Hay que activarlas en cada inicio del estudio.",
+            "Añade las reglas de alerta a Show Control para esa fuente. Conserva las demás reglas y botones. Motive lo recuerda: vuelven activas en el próximo inicio, al restaurar el proyecto.",
             json!({"source_id":id}),
             &["source_id"],
             false,
         ),
         tool(
             "deactivate_social_alerts",
-            "Quita solo las reglas de alerta de Show Control y vacía su cola.",
+            "Quita solo las reglas de alerta de Show Control, vacía su cola y deja de activarlas en cada inicio.",
             json!({}),
             &[],
             false,
@@ -532,6 +546,22 @@ mod tests {
             "SOCIAL_SETTINGS_INVALID"
         );
         assert_eq!(std::fs::read(&file).unwrap(), b"{");
+        std::fs::remove_dir_all(data).unwrap();
+    }
+    #[test]
+    fn activation_is_remembered_and_older_settings_still_load() {
+        let (mut social, data) = state("remember");
+        social.update(social.settings.clone()).unwrap();
+        let file = data.join("social/settings.json");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("alerts_source"), "same file as before");
+        assert_eq!(State::load(&data, data.join("s")).resume, None);
+        let mut settings = social.settings.clone();
+        settings.alerts_source = Some("source-4".into());
+        social.update(settings).unwrap();
+        assert_eq!(social.resume, None, "already active in this run");
+        let next = State::load(&data, data.join("s"));
+        assert_eq!(next.resume.as_deref(), Some("source-4"));
         std::fs::remove_dir_all(data).unwrap();
     }
     #[test]

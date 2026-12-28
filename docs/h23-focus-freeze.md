@@ -6,7 +6,8 @@ MacBookPro18,1 (M1 Pro), macOS 26.6.2 (25G83), OBS 33.0.1.
 ## Resultado
 
 **Con Stage Manager encendido, el fallo se reproduce y volver a Motive ya no lo
-provoca. CAP-01 no queda cerrado: pasar a una tercera app sigue sin cubrir.**
+provoca. Pasar a una tercera app aún deja la ventana sin imagen; no se puede
+evitar desde Motive, pero ahora se informa.**
 
 - **Causa del fallo reproducido:** al activar una app, Stage Manager aparta las
   ventanas de las demás. ScreenCaptureKit deja entonces de entregar el contenido
@@ -14,8 +15,9 @@ provoca. CAP-01 no queda cerrado: pasar a una tercera app sigue sin cubrir.**
 - **Arreglo:** la ventana principal de Motive puede compartir escenario con otras
   apps (`canJoinAllApplications`). Las grabaciones con cambios de foco repetidos
   pasan con ambos módulos.
-- **Sin cubrir:** al pasar a una app que no sea Motive, la ventana capturada se
-  aparta igual. Motive no avisa: informó `receiving` con la imagen vacía.
+- **Tercera app:** la ventana capturada se aparta igual y sigue sin imagen al volver
+  a Motive, hasta mostrarla de nuevo. Motive informaba `receiving`; ahora informa
+  `empty_picture` (sección 4b).
 - **Relación con H15/H17:** misma reacción a `join-all`, distinta forma. Allí hubo
   `suspended` y última imagen retenida; aquí, `complete` e imagen vacía. No está
   demostrado que sea exactamente el mismo fallo.
@@ -168,6 +170,52 @@ No demostrado: que H15 y H17 fueran este mismo caso. A favor están la miniatura
 en H15. En contra, el estado: allí `suspended`, aquí `complete`. Se desconoce por
 qué difieren; tampoco consta si Stage Manager estaba encendido en H20.
 
+## 4b. Tercera app y aviso de ventana sin imagen
+
+Base: `main` integrado en `9239298`. `--third-app` añade la fixture H14 como tercera app.
+
+| Fase | Antes: ilegibles / estado | Con aviso: ilegibles / estado |
+|---|---|---|
+| Motive al frente | 0 / 15, `receiving` | 0 / 18, `receiving` |
+| Tercera app al frente | **14 / 14, `receiving`** | **20 / 20, `empty_picture`** |
+| Vuelta a Motive | **14 / 14, `receiving`** o `static_or_unobserved` | **19 / 19, `empty_picture`** |
+| Vuelta a la ventana capturada | 1 / 14, `receiving` | 1 / 19, vuelve a `receiving` |
+
+Evidencia: `h23-third-before-1` y `h23-third-after-1`. El foco está corroborado en las
+filas con pérdida. **Ninguna toma tiene veredicto PASS**: ambas quedan BLOCKED porque
+otro proceso tomó el foco en la última muestra de una fase (en `before-1`, la de vuelta
+a la ventana; en `after-1`, la previa a la tercera app). `after-2` repite el resultado
+con la tercera app, pero la pantalla se bloqueó a mitad de la toma y ya no hubo más
+ensayos de foco.
+
+**Señal.** El módulo de captura mira el alfa de la imagen como mucho cuatro veces por
+segundo: una rejilla de 16 píxeles y, solo si parece vacía, otra de 2. Vacía significa
+alfa ≤ 8 de 255; en todas las muestras apartadas fue 0. Dice si hay algo pintado, no
+si el contenido es reciente. Sirve en RGBAHalf y BGRA; en otro formato no opina.
+
+**Comportamiento.**
+
+- A los 0,5 s: `capture_delivery` = `empty_picture` y `freshness_notice` =
+  `CAPTURE_PICTURE_EMPTY`. La lista de fuentes dice «Ventana sin imagen» y Ajustes
+  explica qué hacer. Al volver la imagen, el aviso desaparece solo.
+- Bloquea **iniciar** una salida, como ya hacía `suspended`.
+- A los 3 s cuenta como captura perdida para la escena segura, si está configurada. El
+  margen evita que un Mission Control breve saque la captura de Program. Sin escena
+  segura, la grabación sigue, con aviso. Nunca se reinicia una salida ni una fuente.
+- Solo se aplica a ventanas: una app capturada sin ventanas puede estar vacía con razón.
+- El módulo `upstream` no tiene esta señal.
+- No bloquea cambiar de escena.
+
+**Escena segura** (`h23-third-safe-1`): con una imagen vacía real, el cambio se observó
+a los 3,1 s, una sola vez, con el mismo intento de grabación, sin recrear fuentes y con
+archivo decodificable. La imagen se vació por el **bloqueo de pantalla**, no por Stage
+Manager. El verificador marca FAIL porque la pérdida llegó antes de la fase prevista.
+
+**Cierre sin explicar:** en `h23-third-after-3`, con la pantalla bloqueada, Motive no
+terminó en 20 s tras `request_shutdown` y hubo que terminar ese proceso propio. El
+archivo se cerró y decodifica. No se repitió en la otra toma bloqueada ni en tres
+cierres en reposo con la pantalla bloqueada (0,3 s cada uno).
+
 ## 5. Decisiones
 
 - **Arreglo mínimo:** `motive_lifecycle_share_stage` en `native/lifecycle.m`, llamado
@@ -176,9 +224,8 @@ qué difieren; tampoco consta si Stage Manager estaba encendido en H20.
 - **Efecto visible:** con Stage Manager, la ventana de Motive puede quedar junto a
   las de otras apps. Apple indica que la opción también alcanza los Spaces de
   pantalla completa; ese comportamiento no se probó con Motive.
-- **No se añade todavía un aviso para la tercera app.** El estado SCK no sirve
-  porque sigue en `complete`. Hace falta otra señal, que la distinga de Mission
-  Control y de un cambio normal de tamaño, y comprobarla con Stage Manager encendido.
+- **La tercera app se informa, no se evita.** `collectionBehavior` solo se puede fijar
+  en ventanas propias y no se conoce una API pública que retenga la ventana de otra app.
 - No se añade reconexión automática. No ayuda con la ventana minimizada y el
   lifetime asíncrono de SCStream sigue sin barrera (H21).
 - Se conserva lo existente: aviso `CAPTURE_SUSPENDED`, rechazo al iniciar y escena
@@ -201,13 +248,16 @@ python3 scripts/h23_scenarios.py --target h21 --plan stage --require-stage-manag
 python3 scripts/verify_h23_focus_freeze.py --variant motive --cycles 3 --seconds 4 --output var/evidence/NUEVA-2
 ```
 
-Pendiente para cerrar CAP-01: detectar la ventana apartada por una tercera app,
-informarla como fuente perdida y grabar ese recorrido. Mientras tanto, apagar Stage
-Manager evita el fallo en las secuencias probadas.
+Añadir `--third-app` para la tercera app y `--safe-scene` para la escena segura.
+Pendiente: una toma PASS de cada una, con la pantalla desbloqueada y sin otras apps
+tomando el foco. Apagar Stage Manager evita el fallo en las secuencias probadas.
 
 ## 7. Verificación
 
-- `RUSTUP_TOOLCHAIN=1.99.1 cargo test --locked`: 137 pruebas, 0 fallos, con el arreglo.
-- Sin verificar: tercera app a través de Motive, pantalla completa y otros Spaces con
-  el arreglo, RTMP, Mission Control a través de Motive y tomas largas. Las
-  grabaciones duran entre 20 y 31 s. `cargo fmt` no está instalado en 1.99.1.
+- `RUSTUP_TOOLCHAIN=1.99.1 cargo test --locked`: 276 pruebas, 0 fallos, sobre `main` integrado.
+- `scripts/fixtures/h21_sck_diagnostics.m` con ASan y UBSan: imagen vacía, pintada, casi
+  transparente y una marca de 4×4, en ambos formatos. Es una prueba sintética.
+- Sin verificar: el texto nuevo en pantalla, el coste de la lectura con ventanas grandes,
+  escena segura con Stage Manager, pantalla completa y otros Spaces con el arreglo, RTMP,
+  Mission Control a través de Motive y tomas largas. Las grabaciones duran entre 20 y
+  33 s. `cargo fmt` no está instalado en 1.99.1.

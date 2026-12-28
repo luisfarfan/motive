@@ -325,6 +325,9 @@ char *motive_graph_health(motive_engine *e) {
         if([capture[@"sample_status"] isEqual:@"suspended"])notice=@"CAPTURE_SUSPENDED";
         else if([capture[@"sample_status"] isEqual:@"stopped"])notice=@"CAPTURE_STOPPED";
         else if([capture[@"sample_status"] isEqual:@"blank"])notice=@"CAPTURE_BLANK";
+        else if(!strcmp(s->kind,"window") && [capture[@"picture"] isEqual:@"empty"] &&
+            [capture[@"picture_empty_ms"] isKindOfClass:NSNumber.class] && [capture[@"picture_empty_ms"] doubleValue]>=500)
+            notice=@"CAPTURE_PICTURE_EMPTY";
         [states addObject:@{@"id":@(s->id),@"active":@(active),@"issue":@(issue),
             @"warming":@(s->warming),@"instance_id":@(s->instance_id),@"kind":@(s->kind),
             @"width":@(s->source ? obs_source_get_width(s->source):0),@"height":@(s->source ? obs_source_get_height(s->source):0),

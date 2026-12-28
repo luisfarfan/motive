@@ -102,6 +102,7 @@ class WhipReceiver:
         self.lib = library('libdatachannel')
         self.video_frames = self.audio_packets = 0
         self.video_times = []  # 90 kHz RTP timestamps, before ffmpeg sees them
+        self.audio_times = []  # 48 kHz
         self.offer = self.authorization = self.ffmpeg = None
         self.deleted = threading.Event()
         self.gathered = threading.Event()
@@ -176,6 +177,7 @@ class WhipReceiver:
                     self.video_times.append(int.from_bytes(packet[4:8], 'big'))
             else:
                 self.audio_packets += 1
+                self.audio_times.append(int.from_bytes(packet[4:8], 'big'))
             self.udp.sendto(packet, ('127.0.0.1', port))
 
         @TRACK

@@ -1,11 +1,12 @@
 use crate::core::{Command, data_dir, error, parse_command};
+use crate::instance::Claim;
 use serde_json::{Value, json};
 use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     os::fd::AsRawFd,
     os::unix::{
-        fs::{DirBuilderExt, PermissionsExt},
+        fs::PermissionsExt,
         net::{UnixListener, UnixStream},
     },
     path::PathBuf,
@@ -17,6 +18,13 @@ use std::{
     thread,
     time::Duration,
 };
+
+/// A second launch asked this one to come forward. Not a production command: it
+/// changes nothing in the core and agents have no tool for it.
+static SHOW_WINDOW: AtomicBool = AtomicBool::new(false);
+pub fn take_show_window() -> bool {
+    SHOW_WINDOW.swap(false, Ordering::Relaxed)
+}
 
 const MAX_MESSAGE: u64 = 65536;
 // Requests stay narrow; status can contain a v4 project plus overlay/runtime
@@ -31,6 +39,8 @@ pub struct Server {
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
     path: PathBuf,
+    /// Released after the socket is gone; see `Drop`.
+    _claim: Claim,
 }
 pub fn socket_path() -> PathBuf {
     data_dir().join("run/motive.sock")
@@ -40,7 +50,7 @@ pub fn read_message(reader: &mut impl BufRead) -> io::Result<Option<Value>> {
     read_frame(reader, MAX_MESSAGE)
 }
 
-fn read_response(reader: &mut impl BufRead) -> io::Result<Option<Value>> {
+pub(crate) fn read_response(reader: &mut impl BufRead) -> io::Result<Option<Value>> {
     read_frame(reader, MAX_RESPONSE)
 }
 
@@ -62,15 +72,10 @@ fn read_frame(reader: &mut impl BufRead, limit: u64) -> io::Result<Option<Value>
 }
 
 impl Server {
-    pub fn start() -> anyhow::Result<(Self, async_channel::Receiver<Request>)> {
-        let dir = data_dir().join("run");
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)?;
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    /// The claim proves that this process owns the directory and that any socket
+    /// left by a dead one has been removed. Nothing is unlinked here.
+    pub fn start(claim: Claim) -> anyhow::Result<(Self, async_channel::Receiver<Request>)> {
         let path = socket_path();
-        // Never unlink another instance's socket. A stale socket requires explicit cleanup.
         let listener = UnixListener::bind(&path)
             .map_err(|e| anyhow::anyhow!("CONTROL_UNAVAILABLE: {} ({e})", path.display()))?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
@@ -94,6 +99,10 @@ impl Server {
                             continue;
                         }
                         let result = match read_message(&mut BufReader::new(&stream)) {
+                            Ok(Some(value)) if value == json!({"show_window":true}) => {
+                                SHOW_WINDOW.store(true, Ordering::Relaxed);
+                                json!({"ok":true})
+                            }
                             Ok(Some(value)) => {
                                 let origin = if value["origin"] == "mcp" {
                                     "MCP"
@@ -151,6 +160,7 @@ impl Server {
                 stop,
                 thread: Some(thread),
                 path,
+                _claim: claim,
             },
             rx,
         ))
@@ -172,8 +182,10 @@ pub fn send(command: Value, origin: &str) -> Value {
     let query = crate::core::overlays::protocol::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::studio_extras::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::connectors::is_query(command["op"].as_str().unwrap_or(""))
+        || crate::core::multistream::protocol::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::filters::protocol::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::social::is_query(command["op"].as_str().unwrap_or(""))
+        || crate::core::captions::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::clip_runtime::is_query(command["op"].as_str().unwrap_or(""))
         || matches!(
             command["op"].as_str(),
@@ -244,6 +256,8 @@ pub(crate) fn tool(
             | "cancel_remux"
             | "cancel_clip"
             | "cancel_all_outputs"
+            | "stop_multistream"
+            | "stop_multistream_destination"
             | "request_shutdown"
             | "cancel_transition"
             | "remove_asset"
@@ -728,10 +742,12 @@ pub fn tools() -> Vec<Value> {
     result.extend(crate::core::overlays::protocol::tools());
     result.extend(crate::core::studio_extras::tools());
     result.extend(crate::core::clip_runtime::tools());
+    result.extend(crate::core::multistream::protocol::tools());
     result.extend(crate::core::audio::processing::tools());
     result.extend(crate::core::connectors::tools());
     result.extend(crate::core::filters::protocol::tools());
     result.extend(crate::core::social::tools());
+    result.extend(crate::core::captions::tools());
     result.extend([
         tool("memory_diagnostics", "Diagnóstico de memoria del propio proceso, solo bajo demanda; no inspecciona otras aplicaciones.", json!({}), &[], true),
         tool("creator_packs", "Estado compartido del plan e instalación local de Creator Packs. No instala ni descarga contenido.", json!({}), &[], true),

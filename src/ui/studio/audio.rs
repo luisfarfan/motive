@@ -503,7 +503,7 @@ impl Studio {
             .when(busy, |d| d.child(label("Detén las salidas para añadir, eliminar o restaurar entradas. Ganancia, mute y recuperación siguen disponibles.", p.secondary)))
             .child(quiet("microphone-permission", "Revisar permiso de micrófono").on_click(cx.listener(|v, _, _, cx| {
                 v.production.engine.request_permission(1);
-                v.devices = v.production.engine.devices();
+                v.refresh_devices();
                 cx.notify();
             })))
             .child(self.action("add-tone", "Añadir tono de prueba", Command::AddAudioInput { name: "Tono de prueba".into(), source: AudioSource::Tone }, cx)

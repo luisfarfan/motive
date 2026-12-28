@@ -83,6 +83,17 @@ impl Studio {
                 };
                 Some(format!("{name}: {encoder}"))
             })
+            .chain(
+                match multistream::count(status, |d| d["native_busy"] == true) {
+                    0 => None,
+                    total => {
+                        let encoders = &status["outputs"]["multistream"]["video_encoders_running"];
+                        let noun = if total == 1 { "destino" } else { "destinos" };
+                        let encoder = if encoders == 1 { "encoder" } else { "encoders" };
+                        Some(format!("{total} {noun}: {encoders} {encoder}"))
+                    }
+                },
+            )
             .collect();
         if entries.is_empty() {
             "Salidas detenidas".into()
@@ -202,6 +213,7 @@ impl Studio {
             cancelling
                 || phase == "stopping"
                 || phase == "unknown"
+                || (!recording && !busy && status["outputs"]["multistream"]["native_busy"] == true)
                 || status["output_lifecycle"]["shutdown_pending"] == true,
         )
         .on_click(cx.listener(move |v, _, w, cx| {
@@ -231,26 +243,37 @@ impl Studio {
         let failed = slots
             .iter()
             .filter(|slot| slot["recovery_required"] == true)
-            .count();
+            .count()
+            + multistream::count(status, |d| d["recovery_required"] == true);
+        let destinations = multistream::count(status, |d| d["phase"] == "active");
         let pending = slots
             .iter()
-            .any(|slot| slot["native_busy"] == true && slot["phase"] != "active");
+            .any(|slot| slot["native_busy"] == true && slot["phase"] != "active")
+            || multistream::count(status, |d| {
+                d["native_busy"] == true && d["phase"] != "active"
+            }) > 0;
         if status["output_lifecycle"]["shutdown_pending"] == true {
             ("Cerrando salidas".into(), p.warn)
         } else if failed > 0 {
             (
                 if failed == 1 {
-                    "Una salida con error"
+                    "Una salida con error".into()
                 } else {
-                    "Dos salidas con error"
-                }
-                .into(),
+                    format!("{failed} salidas con error")
+                },
                 p.warn,
             )
         } else if slots[0]["paused"] == true {
             ("Grabación en pausa".into(), p.warn)
         } else if pending {
             ("Salidas en proceso".into(), p.warn)
+        } else if destinations > 0 {
+            let recording = if slots[0]["phase"] == "active" {
+                "Grabando + "
+            } else {
+                ""
+            };
+            (format!("{recording}{destinations} en vivo"), p.live)
         } else if active == 2 {
             ("Grabando + transmitiendo".into(), p.live)
         } else if active == 1 {
@@ -433,7 +456,10 @@ impl Studio {
                 .icon(IconName::Square)
                 .disabled(status["output_lifecycle"]["native_busy"] != true || status["output_lifecycle"]["shutdown_pending"] == true)
                 .on_click(cx.listener(|v, _, w, cx| v.confirm_command(Command::CancelAllOutputs, w, cx))))
+            // Only the debug capture hook puts this card on top.
+            .when(self.multistream_first, |body| body.child(self.multistream_card(&status, cx)))
             .children(OutputTarget::ALL.map(|target| self.output_card(&status, target, cx)))
+            .when(!self.multistream_first, |body| body.child(self.multistream_card(&status, cx)))
             .child(self.replay_card(&status, cx))
             .child(label("Comprobar valida la configuración sin abrir la conexión. Cada salida se detiene y recupera por separado.", p.muted))
             .child(self.destinations_action(cx))

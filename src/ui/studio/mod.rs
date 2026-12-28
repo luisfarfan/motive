@@ -25,6 +25,7 @@ pub struct Studio {
     _server: control::Server,
     pub(crate) message: String,
     devices: Value,
+    device_poll: device_poll::DevicePoll<crate::engine::DeviceQuery>,
     last_device_refresh: Instant,
     picker: Option<&'static str>,
     selected_layer: Option<String>,
@@ -41,9 +42,13 @@ pub struct Studio {
     destinations_ui: destinations::DestinationsUi,
     connectors_ui: connectors::ConnectorsUi,
     social_ui: social::SocialUi,
+    /// Debug builds only, see `open_captions_on_launch`.
+    captions_launched: bool,
     deck_ui: show_control::DeckUi,
     studio_view: studio_mode::StudioView,
     filters_ui: filters::FiltersUi,
+    multistream_inspected: bool,
+    multistream_first: bool,
     #[cfg(feature = "ui-profiler")]
     ui_profile: Option<profiling::Profile>,
 }
@@ -98,10 +103,14 @@ impl Studio {
                             // Freeze choices while a picker is open: activating windows can
                             // reorder the OS inventory between pointer-down and pointer-up.
                             if view.picker.is_none() {
-                                view.devices = view.production.engine.devices();
+                                // Only the owner's half runs here. The window,
+                                // camera and permission queries wait for other
+                                // processes, so a worker asks them.
+                                view.request_devices();
                             }
                             view.last_device_refresh = Instant::now();
                         }
+                        view.receive_devices();
                         // The scheduler runs once per owner heartbeat, never
                         // recursively from apply() or health polling.
                         view.production.poll_show_control();
@@ -167,6 +176,7 @@ impl Studio {
             _server: server,
             message: "Listo. La fuente y el overlay se componen en libobs.".into(),
             devices,
+            device_poll: device_poll::DevicePoll::start(crate::engine::DeviceQuery::finish),
             last_device_refresh: Instant::now(),
             picker: None,
             selected_layer: None,
@@ -183,9 +193,12 @@ impl Studio {
             destinations_ui,
             connectors_ui,
             social_ui,
+            captions_launched: false,
             deck_ui: show_control::DeckUi::default(),
             studio_view: studio_mode::StudioView::default(),
             filters_ui: filters::FiltersUi::default(),
+            multistream_inspected: false,
+            multistream_first: false,
             #[cfg(feature = "ui-profiler")]
             ui_profile: profiling::Profile::new(window),
         }
@@ -251,6 +264,7 @@ mod audio;
 mod chrome;
 mod clips;
 mod creative;
+mod device_poll;
 mod filters;
 mod panels;
 mod scenes;
@@ -265,11 +279,13 @@ mod formats;
 mod forms;
 mod hotkeys;
 mod lifecycle;
+mod multistream;
 mod outputs;
 #[cfg(feature = "ui-profiler")]
 mod profiling;
 mod recordings;
 mod replay;
+mod captions;
 mod social;
 mod show_control;
 mod transitions;
@@ -293,6 +309,7 @@ enum Panel {
     Hotkeys,
     Connectors,
     Social,
+    Captions,
 }
 impl Panel {
     fn id(self) -> &'static str {
@@ -313,6 +330,7 @@ impl Panel {
             Self::Hotkeys => "hotkeys",
             Self::Connectors => "connectors",
             Self::Social => "social",
+            Self::Captions => "captions",
         }
     }
 }

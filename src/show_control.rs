@@ -578,6 +578,12 @@ impl Production {
         Ok(receipt)
     }
     pub fn load_show_control(&mut self) -> Result<(), Error> {
+        self.read_show_control()?;
+        // The file may predate the alerts the person left active.
+        self.social_resume_alerts();
+        Ok(())
+    }
+    fn read_show_control(&mut self) -> Result<(), Error> {
         if self.shutdown_pending || self.shutdown_requested {
             return Err(Error::new(
                 "SHUTDOWN_PENDING",

@@ -4,6 +4,8 @@ use std::{
     rc::Rc,
 };
 
+#[path = "engine_chat.rs"]
+mod chat;
 #[path = "engine_extras.rs"]
 mod extras;
 

@@ -64,7 +64,7 @@ impl State {
     }
 }
 /// Replaces a private settings file completely or leaves the old one.
-fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub(in crate::core) fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
     let temp = path.with_extension("json.tmp");
     let mut file = std::fs::OpenOptions::new()

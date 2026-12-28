@@ -13,6 +13,7 @@ pub(in crate::ui::studio) fn kind_label(d: &Definition) -> &'static str {
             crate::core::overlays::WidgetKind::Countdown => "Cuenta regresiva",
             crate::core::overlays::WidgetKind::Alert => "Alerta local",
         },
+        Definition::Chat { .. } => "Chat",
     }
 }
 impl Studio {

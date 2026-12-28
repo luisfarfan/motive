@@ -117,6 +117,12 @@ fn action_caption(action: &Action) -> String {
             scene_id,
             transition,
         } => format!("Cambiar a escena {scene_id} ({:?})", transition.kind),
+        Action::PresentAlert {
+            source_id,
+            title,
+            subtitle,
+            ..
+        } => format!("Alerta en {source_id}: {title} · {subtitle}"),
         Action::UpdateText { source_id, text } => format!("Texto en {source_id}: {text}"),
         Action::IncrementCounter { name, amount } => format!("Contador {name}: {amount:+}"),
         Action::Notify { message } => format!("Aviso: {message}"),

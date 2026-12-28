@@ -317,6 +317,9 @@ impl IntentJournal {
     }
 
     /// Must succeed before the owner calls Production::apply.
+    pub fn records(&self) -> usize {
+        self.records
+    }
     pub fn begin(&mut self, intent: DispatchIntent) -> Result<(), Error> {
         self.append(JournalEntry::Intent { intent })
     }

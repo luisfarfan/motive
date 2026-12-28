@@ -228,6 +228,7 @@ impl Backend for OwnerBackend<'_> {
             | Action::Widget { source_id, .. }
             | Action::CountdownStart { source_id }
             | Action::CountdownReset { source_id }
+            | Action::PresentAlert { source_id, .. }
             | Action::UpdateText { source_id, .. } => Some(source_id.clone()),
             _ => None,
         };
@@ -406,6 +407,7 @@ impl Production {
                     overlays::Definition::Shape { .. } => actions::SourceKind::Shape,
                     overlays::Definition::Image { .. } => actions::SourceKind::Image,
                     overlays::Definition::Video { .. } => actions::SourceKind::Video,
+                    overlays::Definition::Chat { .. } => actions::SourceKind::Chat,
                     overlays::Definition::Widget { widget } => match widget.kind {
                         overlays::WidgetKind::Alert => actions::SourceKind::Alert,
                         overlays::WidgetKind::Countdown => actions::SourceKind::Countdown,
@@ -413,6 +415,13 @@ impl Production {
                     },
                 };
                 snapshot.source_kinds.insert(source.id.clone(), kind);
+                if kind == actions::SourceKind::Alert
+                    && let overlays::Definition::Widget { widget } = definition
+                    && let Ok(value) = serde_json::to_value(widget)
+                    && let Ok(alert) = serde_json::from_value(value)
+                {
+                    snapshot.alert_definitions.insert(source.id.clone(), alert);
+                }
                 if kind == actions::SourceKind::Text {
                     let mut definition = serde_json::to_value(definition).unwrap();
                     definition.as_object_mut().unwrap().remove("kind");

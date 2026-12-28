@@ -208,26 +208,37 @@ static void video_filters_commit(visual_source *s,filter_plan *plan) {
         obs_source_filter_set_index(s->source,plan->next[plan->count-1-k].filter,k);
     memcpy(s->filters,plan->next,sizeof(s->filters));s->filter_count=plan->count;plan->count=0;
 }
-/* A live edit that adds a filter is committed between two frames. Crop and
- * scale size themselves in libobs's video tick; a frame rendered before that
- * first tick draws the layer at 0x0, which is a missing layer in a recording.
- * Graphics tasks run after a frame is rendered and before the next tick, so a
- * chain committed there is ticked before it is ever drawn. The owner waits
- * for that point; if the video thread does not get there in time, it commits
- * from here as before and the queued task does nothing. */
+/* A live edit that changes which filters render, or in what order, is
+ * committed between two frames. From the owner thread it can land in the
+ * middle of a frame, and libobs then draws the layer wrong or not at all for
+ * that frame of a recording: a filter removed while it is being drawn draws
+ * nothing, and crop and scale report 0x0 until their first video tick.
+ * Graphics tasks run after a frame is rendered and before the next tick, so
+ * a chain committed there is ticked before it is drawn and never changes
+ * under a draw. The owner waits for that point; if the video thread does not
+ * get there in time, it commits from here as before, the queued task does
+ * nothing, and the late commit is counted. Settings-only edits (the slider
+ * path) need none of this: libobs applies them in the tick. */
 #include <util/threading.h>
 enum {FILTER_COMMIT_QUEUED,FILTER_COMMIT_TAKEN,FILTER_COMMIT_WITHDRAWN};
 typedef struct {atomic_int state;os_event_t *done;visual_source *source;filter_plan *plan;} filter_commit;
+static atomic_uint_fast64_t filter_commits_between_frames,filter_commits_late;
 static void filter_commit_run(void *param) {
     filter_commit *commit=param;int expected=FILTER_COMMIT_QUEUED;
     if(atomic_compare_exchange_strong(&commit->state,&expected,FILTER_COMMIT_TAKEN)) {
         video_filters_commit(commit->source,commit->plan);os_event_signal(commit->done);
     } else {os_event_destroy(commit->done);free(commit);}
 }
+static bool filter_plan_changes_drawing(visual_source *s,filter_plan *plan) {
+    if(plan->count!=s->filter_count)return true;
+    for(size_t i=0;i<plan->count;i++) {
+        if(plan->created[i] || plan->next[i].filter!=s->filters[i].filter)return true;
+        if(obs_source_enabled(plan->next[i].filter)!=plan->next[i].enabled)return true;
+    }
+    return false;
+}
 static void video_filters_commit_between_frames(visual_source *s,filter_plan *plan) {
-    bool created=false;
-    for(size_t i=0;i<plan->count;i++)created|=plan->created[i];
-    filter_commit *commit=created ? calloc(1,sizeof(*commit)):NULL;
+    filter_commit *commit=filter_plan_changes_drawing(s,plan) ? calloc(1,sizeof(*commit)):NULL;
     if(commit && os_event_init(&commit->done,OS_EVENT_TYPE_MANUAL)) {free(commit);commit=NULL;}
     if(!commit) {video_filters_commit(s,plan);return;}
     commit->source=s;commit->plan=plan;
@@ -235,10 +246,12 @@ static void video_filters_commit_between_frames(visual_source *s,filter_plan *pl
     int expected=FILTER_COMMIT_QUEUED;
     if(os_event_timedwait(commit->done,200)
         && atomic_compare_exchange_strong(&commit->state,&expected,FILTER_COMMIT_WITHDRAWN)) {
+        atomic_fetch_add(&filter_commits_late,1);
         video_filters_commit(s,plan);return;   // the queued task frees itself when it runs
     }
     os_event_wait(commit->done);   // taken: it has finished or is about to, and then never looks at the plan again
     os_event_destroy(commit->done);free(commit);
+    atomic_fetch_add(&filter_commits_between_frames,1);
 }
 bool motive_sync_source_filters(motive_engine *e,const char *source_id,const char *json) {
     e->error[0]=0;
@@ -274,7 +287,8 @@ char *motive_video_filter_state(motive_engine *e) {
             @"width":@(s->source ? obs_source_get_width(s->source):0),@"height":@(s->source ? obs_source_get_height(s->source):0),
             @"base_width":@(s->source ? obs_source_get_base_width(s->source):0),@"base_height":@(s->source ? obs_source_get_base_height(s->source):0)}];
     }
-    NSDictionary *state=@{@"available":@YES,@"module_loaded":@(video_filters_module_loaded),@"registered":registered,@"sources":sources};
+    NSDictionary *state=@{@"available":@YES,@"module_loaded":@(video_filters_module_loaded),@"registered":registered,@"sources":sources,
+        @"live_commits":@{@"between_frames":@(atomic_load(&filter_commits_between_frames)),@"late":@(atomic_load(&filter_commits_late))}};
     NSData *data=[NSJSONSerialization dataWithJSONObject:state options:0 error:nil];
     return strdup([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
 }

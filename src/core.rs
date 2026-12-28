@@ -16,6 +16,8 @@ mod output_runtime;
 pub mod overlays;
 #[path = "show_control.rs"]
 pub mod show_control;
+#[path = "transition_runtime.rs"]
+mod transition_runtime;
 #[path = "video.rs"]
 pub mod video;
 use crate::{
@@ -790,7 +792,7 @@ impl Production {
                     self.engine.cancel_scene(transition.operation_id)?;
                 }
                 self.engine
-                    .switch_scene(&scene_id, TransitionConfig::default())?;
+                    .switch_scene(&scene_id, &TransitionConfig::default())?;
                 let operation = self.engine.scene_state().operation_id;
                 self.capture_fallback_operation = Some(operation);
                 self.capture_fallback_started = Some(std::time::Instant::now());
@@ -1308,7 +1310,7 @@ impl Production {
                         )
                     });
             let previous = before.operation_id;
-            self.engine.switch_scene(scene_id, self.transition)?;
+            self.engine.switch_scene(scene_id, &self.transition)?;
             let accepted = self.engine.scene_state().operation_id;
             if accepted != previous {
                 self.show_control_ledger.bind_transition(accepted);
@@ -1586,8 +1588,7 @@ impl Production {
                 }
                 Command::ConfigureTransition { transition } => {
                     self.scene_quiescent()?;
-                    transition.validate()?;
-                    self.transition = transition;
+                    self.configure_transition(transition)?;
                 }
                 Command::ConfigureCaptureFallback { scene_id } => {
                     self.idle()?;

@@ -23,6 +23,7 @@ typedef struct visual_scene visual_scene;
 typedef struct overlay_animator overlay_animator;
 enum scene_phase { SCENE_IDLE, SCENE_PREPARING, SCENE_RUNNING, SCENE_COMPLETED, SCENE_CANCELLED, SCENE_FAILED };
 typedef struct { atomic_uint_fast64_t stops; } transition_events;
+enum { TRANSITION_STINGER=6, TRANSITION_KINDS=7 }; // Index = TransitionKind in src/transitions.rs.
 /* Embedded slots never move: OBS signal userdata remains valid until the
  * per-output worker barrier and disconnection of both handlers. */
 typedef struct {
@@ -53,8 +54,9 @@ typedef struct {
     audio_mix_meter *mix_meter;
     overlay_animator *animations;
     visual_source *visuals[16];visual_scene *scenes[8];size_t visual_count,scene_count;
-    obs_source_t *transitions[2];unsigned transition_index;
-    transition_events transition_events[2];uint64_t transition_stop_baseline;
+    obs_source_t *transitions[TRANSITION_KINDS];unsigned transition_index;
+    transition_events transition_events[TRANSITION_KINDS];uint64_t transition_stop_baseline;
+    char *transition_settings[TRANSITION_KINDS];uint64_t transition_frame[TRANSITION_KINDS];
     enum scene_phase scene_phase;uint64_t scene_operation,visual_instances,scenes_built;
     char scene_current[64],scene_from[64],scene_target[64],scene_error[64];
     char *scene_blocked;

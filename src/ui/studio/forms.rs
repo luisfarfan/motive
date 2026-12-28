@@ -13,6 +13,7 @@ use gpui_kit::component::{
 pub(super) struct Forms {
     pub scene_name: Entity<InputState>,
     pub fade_ms: Entity<InputState>,
+    pub transition: transitions::TransitionForm,
     pub profile_id: Entity<InputState>,
     pub bitrate: Entity<InputState>,
     pub keyframes: Entity<InputState>,
@@ -27,10 +28,12 @@ pub(super) struct Forms {
 }
 impl Forms {
     pub fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
+        let transition = transitions::TransitionForm::new(w, cx);
         let mut input = || cx.new(|cx| InputState::new(w, cx));
         Self {
             scene_name: input(),
             fade_ms: input(),
+            transition,
             profile_id: input(),
             bitrate: input(),
             keyframes: input(),
@@ -167,6 +170,7 @@ impl Studio {
             .overlay_color
             .update(cx, |s, cx| s.set_value(format!("{color:06x}"), w, cx));
         self.load_profile_draft(&profile, w, cx);
+        self.load_transition_draft(w, cx);
     }
     pub(super) fn form_submit(&mut self, command: Command, cx: &mut Context<Self>) {
         if self.forms.revision != self.production.revision {
@@ -218,7 +222,7 @@ impl Studio {
             }
             Command::Overlay(crate::core::overlays::OverlayCommand::RemoveAsset { asset_id }) => {
                 format!(
-                    "Eliminar el recurso administrado {asset_id}. El archivo original no se modifica. Las escenas que lo utilicen impedirán eliminarlo."
+                    "Eliminar el recurso administrado {asset_id}. El archivo original no se modifica. Las escenas o la transición que lo utilicen impedirán eliminarlo."
                 )
             }
             Command::RemoveOutputProfile { id } => {

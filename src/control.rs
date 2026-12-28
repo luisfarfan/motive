@@ -329,14 +329,14 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "configure_transition",
-            "Configura Cut (0 ms) o Fade (100–5000 ms). Preferencia de sesión, fuera de proyecto v3. Rechaza cambios durante una transición.",
-            json!({"transition":{"type":"object","properties":{"kind":{"type":"string","enum":["cut","fade"]},"duration_ms":{"type":"integer","minimum":0,"maximum":5000}},"required":["kind","duration_ms"],"additionalProperties":false}}),
+            "Configura la transición de escenas: cut, fade, slide, swipe, fade_to_color, luma_wipe o stinger, cada una con sus ajustes. Stinger usa un video ya importado y dura lo que dura el video. Preferencia de sesión, fuera del proyecto. Rechaza cambios durante una transición.",
+            json!({"transition":crate::transitions::schema()}),
             &["transition"],
             false,
         ),
         tool(
             "cancel_transition",
-            "Cancela la operación indicada. Preparación conserva programa; Fade en marcha corta a la escena anterior. No altera la salida. Repetir el mismo token finalizado es inocuo; token antiguo se rechaza.",
+            "Cancela la operación indicada. Preparación conserva programa; una transición en marcha corta a la escena anterior. No altera la salida. Repetir el mismo token finalizado es inocuo; token antiguo se rechaza.",
             json!({"operation_id":{"type":"integer","minimum":0}}),
             &["operation_id"],
             false,

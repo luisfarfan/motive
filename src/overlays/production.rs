@@ -428,6 +428,7 @@ impl Production {
                         .sources
                         .iter()
                         .filter_map(|s| s.overlay.as_ref()?.asset_id().map(str::to_owned))
+                        .chain(self.transition.asset_id().map(str::to_owned))
                         .collect();
                     self.overlays.assets.remove(&asset_id, &refs)?;
                     self.overlays.invalidate();

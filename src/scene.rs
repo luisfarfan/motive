@@ -3,31 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// Runtime controls; project v3 continues to describe compositions only.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum TransitionKind {
-    #[default]
-    Cut,
-    Fade,
-}
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct TransitionConfig {
-    pub kind: TransitionKind,
-    pub duration_ms: u32,
-}
-impl TransitionConfig {
-    pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            match self.kind {
-                TransitionKind::Cut => self.duration_ms == 0,
-                TransitionKind::Fade => (100..=5000).contains(&self.duration_ms),
-            },
-            "INVALID_TRANSITION: Cut requires 0 ms; Fade requires 100–5000 ms"
-        );
-        Ok(())
-    }
-}
+pub use crate::transitions::{TransitionConfig, TransitionKind};
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TransitionPhase {
@@ -433,30 +409,6 @@ impl Recovery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn transitions_have_bounded_official_semantics() {
-        assert!(TransitionConfig::default().validate().is_ok());
-        for (kind, duration_ms, valid) in [
-            (TransitionKind::Cut, 1, false),
-            (TransitionKind::Fade, 0, false),
-            (TransitionKind::Fade, 99, false),
-            (TransitionKind::Fade, 100, true),
-            (TransitionKind::Fade, 5000, true),
-            (TransitionKind::Fade, 5001, false),
-        ] {
-            assert_eq!(
-                TransitionConfig { kind, duration_ms }.validate().is_ok(),
-                valid
-            );
-        }
-        for value in [
-            serde_json::json!({"kind":"stinger","duration_ms":500}),
-            serde_json::json!({"kind":"fade","duration_ms":-1}),
-            serde_json::json!({"kind":"fade","duration_ms":500,"queue":true}),
-        ] {
-            assert!(serde_json::from_value::<TransitionConfig>(value).is_err());
-        }
-    }
     #[test]
     fn unrelated_audio_cannot_acknowledge_video_failure() {
         let mut r = Recovery::default();

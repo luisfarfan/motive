@@ -132,6 +132,14 @@ class Owner:
     def stop(self):
         if self.process.poll() is None:
             try:
+                # A check that failed halfway may have left its recording
+                # running, and the owner refuses to exit until it has ended.
+                self.call('stop_output', allow_error=True, record=False)
+                for _ in range(150):
+                    state = self.call('status', record=False)['state']
+                    if state['output'] in ('idle', 'error') and not state['output_lifecycle']['native_busy']:
+                        break
+                    time.sleep(.1)
                 self.call('shutdown', allow_error=True)
                 self.process.wait(20)
             except Exception:
@@ -256,17 +264,27 @@ def layer_of(state, scene, source):
 
 
 def main():
+    global BINARY
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=pathlib.Path)
+    parser.add_argument('--only', choices=['all', 'live'], default='all',
+                        help='live: only the edits made while a recording runs')
+    parser.add_argument('--binary', type=pathlib.Path, default=BINARY, help='owner executable inside target/debug')
+    parser.add_argument('--rapid', type=int, default=20, help='quick add-and-remove rounds of crop and of scale while recording')
+    parser.add_argument('--pause', type=float, default=.1, help='seconds between the commands of a quick round')
     args = parser.parse_args()
     out = args.output.absolute()
     out.mkdir(parents=True, exist_ok=False)
+    BINARY = args.binary.resolve()
+    assert BINARY.parent == ROOT / 'target/debug', 'The owner must run from this checkout'
     owner = Owner(out)
     report = {'status': 'FAIL', 'owner_pid': owner.pid, 'binary': str(BINARY),
               'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()}
     suite = Suite(owner, out)
     try:
-        run(owner, suite, out, report)
+        if args.only == 'all':
+            run(owner, suite, out, report)
+        live_every_kind(owner, suite, out, report, args.rapid, args.pause)
         report['status'] = 'PASS' if suite.checks and all(c['status'] == 'PASS' for c in suite.checks) else 'FAIL'
     except Exception as error:   # keep the partial evidence and the reason
         report['error'] = repr(error)
@@ -649,6 +667,172 @@ def live_recording(owner, suite, out, report):
           frames=frames, output_during=during['output'])
     for filter_id in (hue, delay):
         owner.call('remove_video_filter', source_id='main', filter_id=filter_id)
+
+
+# Settings that change the size the source reports, the case that used to end a recording.
+SIZED = {'crop': {'relative': True, 'left': 320, 'top': 0, 'right': 0, 'bottom': 0, 'width': 0, 'height': 0},
+         'scale': {'target': {'mode': 'size', 'width': 480, 'height': 540}, 'sampling': 'bicubic', 'undistort': False}}
+
+
+def row_deviation(row, reference):
+    """Pixels of one row that differ visibly from a reference row."""
+    return sum(1 for i in range(0, len(row), 3)
+               if abs(row[i] - reference[i]) > 48 or abs(row[i + 1] - reference[i + 1]) > 48 or abs(row[i + 2] - reference[i + 2]) > 48)
+
+
+def live_every_kind(owner, suite, out, report, rounds=20, pause=.1):
+    """Every kind added, disabled, enabled and removed while a real recording runs.
+
+    The recording must go on after each command, end as one stream, and during
+    the crop and scale edits every frame must show the layer whole: either as
+    it was before the edit or as it is after it.
+    """
+    check, fps = suite.check, 30
+    suite.clear('main')
+    kinds = [k['kind'] for k in owner.call('video_filter_capabilities')['result']['kinds'] if k['available']]
+    live_commits = lambda: (owner.call('status', record=False)['state']['video_filters'].get('runtime') or {}).get('live_commits') or {}
+    counted = live_commits()
+    path = pathlib.Path(owner.call('start_recording')['state']['output_path'])
+    assert DATA in path.parents, f'recording outside this checkout: {path}'
+    started, steps, marks = time.monotonic(), [], {}
+
+    def step(phase, label, op, **args):
+        answer = owner.call(op, allow_error=True, source_id='main', **args)
+        state = answer.get('state') or {}
+        steps.append({'phase': phase, 'kind': label, 'op': op, 'at_s': round(time.monotonic() - started, 2),
+                      'ok': answer.get('ok') is True, 'error': (answer.get('error') or {}).get('code'),
+                      'output': state.get('output'), 'issues': state.get('issues'), 'last_fault': state.get('last_fault')})
+        return (answer.get('result') or {}).get('filter_id')
+
+    def later(phase, label, seconds):
+        time.sleep(seconds)
+        state = owner.call('status')['state']
+        steps.append({'phase': phase, 'kind': label, 'op': 'status', 'at_s': round(time.monotonic() - started, 2), 'ok': True,
+                      'error': None, 'output': state['output'], 'issues': state['issues'], 'last_fault': state['last_fault']})
+
+    def steady(name, seconds=1.4):   # the middle of a stretch in which nothing changes
+        time.sleep(seconds / 2)
+        marks[name] = time.monotonic() - started
+        time.sleep(seconds / 2)
+
+    time.sleep(1.5)
+    for kind in kinds:   # defaults, as the "add" button and add_video_filter leave them
+        filter_id = step('each kind', kind, 'add_video_filter', kind=kind)
+        later('each kind', kind, .25)
+        if filter_id is None:
+            continue
+        for enabled in (False, True):
+            step('each kind', kind, 'set_video_filter_enabled', filter_id=filter_id, enabled=enabled)
+            later('each kind', kind, .2)
+        step('each kind', kind, 'remove_video_filter', filter_id=filter_id)
+        later('each kind', kind, .2)
+
+    steady('plain')
+    crop = step('sized', 'crop', 'add_video_filter', kind='crop')
+    step('sized', 'crop', 'update_video_filter', filter_id=crop, settings={'kind': 'crop', **SIZED['crop']})
+    steady('crop')
+    for enabled in (False, True):
+        step('sized', 'crop', 'set_video_filter_enabled', filter_id=crop, enabled=enabled)
+        later('sized', 'crop', .5)
+    scale = step('sized', 'scale', 'add_video_filter', kind='scale')
+    steady('crop_then_default_scale')   # a new scale fits the canvas until its settings arrive: a look of its own
+    step('sized', 'scale', 'update_video_filter', filter_id=scale, settings={'kind': 'scale', **SIZED['scale']})
+    steady('crop_then_scale')
+    step('sized', 'crop', 'remove_video_filter', filter_id=crop)
+    steady('scale')
+    for enabled in (False, True):
+        step('sized', 'scale', 'set_video_filter_enabled', filter_id=scale, enabled=enabled)
+        later('sized', 'scale', .5)
+    step('sized', 'scale', 'remove_video_filter', filter_id=scale)
+    later('sized', 'scale', .5)
+
+    for kind in ('crop', 'scale'):   # with their defaults neither changes the picture
+        for _ in range(rounds):
+            filter_id = step('rapid', kind, 'add_video_filter', kind=kind)
+            time.sleep(pause)
+            step('rapid', kind, 'remove_video_filter', filter_id=filter_id)
+            time.sleep(pause)
+    for _ in range(10):   # back to back
+        pair = [step('rapid', kind, 'add_video_filter', kind=kind) for kind in ('crop', 'scale')]
+        for kind, filter_id in zip(('crop', 'scale'), pair):
+            step('rapid', kind, 'remove_video_filter', filter_id=filter_id)
+    later('rapid', 'crop', .5)
+
+    stopped = time.monotonic() - started
+    commits = {name: count - counted.get(name, 0) for name, count in live_commits().items()} | {
+        'expected': sum(1 for s in steps if s['op'] in ('add_video_filter', 'remove_video_filter', 'set_video_filter_enabled'))}
+    owner.call('stop_output', allow_error=True)
+    for _ in range(400):
+        state = owner.call('status')['state']
+        if state['output'] in ('idle', 'error') and not state['output_lifecycle']['native_busy']:
+            break
+        time.sleep(.1)
+    (out / 'live-every-kind.steps.json').write_text(json.dumps(steps, indent=1) + '\n')
+    stopped_by = [s for s in steps if not (s['ok'] and s['output'] == 'recording' and not s['issues'] and not s['last_fault'])]
+    by_kind = {kind: sum(1 for s in steps if s['phase'] == 'each kind' and s['kind'] == kind and s['op'] != 'status') for kind in kinds}
+    check('every kind added, disabled, enabled and removed while recording: the recording goes on',
+          not [s for s in stopped_by if s['phase'] == 'each kind'] and all(count == 4 for count in by_kind.values()),
+          kinds=kinds, commands_per_kind=by_kind, first_failure=next((s for s in stopped_by if s['phase'] == 'each kind'), None))
+    check('crop and scale that change the source size, edited while recording: the recording goes on',
+          not [s for s in stopped_by if s['phase'] == 'sized'], commands=sum(1 for s in steps if s['phase'] == 'sized' and s['op'] != 'status'),
+          first_failure=next((s for s in stopped_by if s['phase'] == 'sized'), None))
+    rapid = [s for s in steps if s['phase'] == 'rapid' and s['op'] != 'status']
+    check('crop and scale added and removed in quick succession while recording: the recording goes on',
+          not [s for s in stopped_by if s['phase'] == 'rapid'] and len(rapid) == 4 * rounds + 40, commands=len(rapid),
+          first_failure=next((s for s in stopped_by if s['phase'] == 'rapid'), None))
+
+    check('every change to what the chain draws was attached between two frames, none late',
+          commits.get('late') == 0 and commits.get('between_frames') == commits['expected'], **commits)
+
+    assert path.is_file(), f'no recording produced: {state["output"]} {state["output_failure"]}'
+    media = out / 'live-every-kind.mkv'
+    shutil.copy2(path, media)
+    probe = json.loads(subprocess.run(['ffprobe', '-v', 'error', '-count_frames', '-show_entries',
+                                       'stream=codec_type,codec_name,width,height,nb_read_frames', '-of', 'json', str(media)],
+                                      check=True, capture_output=True, text=True).stdout)['streams']
+    video = [s for s in probe if s['codec_type'] == 'video']
+    stamps = sorted(float(line) for line in subprocess.run(
+        ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', str(media)],
+        check=True, capture_output=True, text=True).stdout.split() if line and line != 'N/A')
+    frames = int(video[0]['nb_read_frames']) if video else 0
+    longest = max((b - a for a, b in zip(stamps, stamps[1:])), default=None)
+    report['live_every_kind'] = {'file': media.name, 'bytes': media.stat().st_size, 'streams': probe, 'frames': frames,
+                                 'recorded_for_s': round(stopped, 2), 'first_pts': stamps[0] if stamps else None,
+                                 'last_pts': stamps[-1] if stamps else None, 'longest_gap_between_frames_s': longest}
+    check('the recording is one continuous stream from start to stop',
+          len(video) == 1 and video[0]['codec_name'] == 'h264' and (int(video[0]['width']), int(video[0]['height'])) == (W, H)
+          and len(stamps) == frames and frames >= (stopped - 1.5) * fps and longest is not None and longest <= 2.5 / fps
+          and state['output'] == 'idle' and not state['last_fault'],
+          frames=frames, expected_at_least=int((stopped - 1.5) * fps), recorded_for_s=round(stopped, 2),
+          longest_gap_between_frames_s=longest, output_after_stop=state['output'], last_fault=state['last_fault'])
+
+    # One row through the three colour blocks of the pattern, for every frame.
+    rows = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(media), '-vf', 'format=rgb24,crop=960:1:0:75', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                          check=True, capture_output=True).stdout
+    assert len(rows) == frames * W * 3
+    row = lambda n: rows[n * W * 3:(n + 1) * W * 3]
+    looks = {name: row(min(frames - 1, int(marks[name] * fps))) for name in marks}
+    apart = {f'{a} / {b}': row_deviation(looks[a], looks[b]) for a in looks for b in looks if a < b}
+    first = max(0, int(marks['plain'] * fps))
+    worst, broken, seen = 0, [], {name: 0 for name in looks}
+    for n in range(first, frames):
+        scores = {name: row_deviation(row(n), reference) for name, reference in looks.items()}
+        name = min(scores, key=scores.get)
+        worst = max(worst, scores[name])
+        if scores[name] > 12:
+            broken.append({'frame': n, 'at_s': round(n / fps, 2), 'nearest': name, 'pixels_off': scores[name]})
+        else:
+            seen[name] += 1
+    for item in broken[:3]:
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(media), '-vf', f'select=eq(n\\,{item["frame"]})', '-frames:v', '1',
+                        str(out / f'live-broken-frame-{item["frame"]}.png')], check=True)
+    for name in looks:
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(media), '-vf', f'select=eq(n\\,{min(frames - 1, int(marks[name] * fps))})',
+                        '-frames:v', '1', str(out / f'live-look-{name}.png')], check=True)
+    check('every frame recorded during the crop and scale edits shows the layer whole',
+          not broken and min(apart.values()) > 100 and all(seen.values()),
+          frames_checked=frames - first, frames_per_look=seen, broken_frames=len(broken), first_broken=broken[:5],
+          worst_pixels_off=worst, pixels_apart_between_looks=apart)
 
 
 if __name__ == '__main__':

@@ -1,7 +1,8 @@
 # H24 — Motive no se frena mientras produce (actividad de proceso)
 
-28 de diciembre de 2026. Rama `claude/fix-throttle-44f1b5`, base `9239298` (`main`).
-MacBookPro18,1 (M1 Pro), macOS 26.6.2 (25G83), OBS 33.0.1.
+28 de diciembre de 2026. Rama `claude/fix-throttle-44f1b5`. Medido sobre `9239298`
+(el `main` de ese momento) y confirmado sobre `328585b` (el `main` actual, fusionado
+en la rama). MacBookPro18,1 (M1 Pro), macOS 26.6.2 (25G83), OBS 33.0.1.
 
 ## Resultado
 
@@ -14,22 +15,28 @@ imagen. Sí pasaba con una captura en escena cuya ventana había desaparecido. Y
   117 ms a 337 ms.
 - **Lo que `main` ya cubría:** cada salida sostiene su propia actividad desde H11, y
   un stream de ScreenCaptureKit que entrega imagen mantiene despierta la app por sí
-  solo. Grabación y replay no se frenaron ni ocultos ni con la pantalla bloqueada.
+  solo. La grabación no se frenó ni oculta ni con la pantalla bloqueada; el replay,
+  oculto.
 - **El hueco:** una captura de ventana sigue en Program y su ventana se cierra. La
   instancia oculta (en esa corrida, además, con la pantalla bloqueada) se frenó a
   los 15 s: `status` p99 997 ms, máximo 1,4 s, 98 frames retrasados en 2 minutos.
 - **Con el cambio, ese mismo caso no se frena:** en el mismo estado, 0 de 36 notas
   en prioridad 4, `status` p99 116 ms, máximo 163 ms, 0 frames retrasados. Con 6
   procesos ocupando CPU: p99 492 → 70 ms, máximo 1103 → 76 ms.
+- **Sobre el `main` actual, lo mismo:** captura perdida, 32 de 36 notas frenadas
+  frente a 0 de 37; `status` p99 156 → 36 ms, máximo 222 → 40 ms. Ese `main` ya saca
+  el sondeo de dispositivos del hilo propietario; por eso sus esperas son menores.
 - **Nuevo con una salida activa:** la Mac no entra en reposo por inactividad.
   `pmset` lista `PreventUserIdleSystemSleep` mientras graba o corre el replay y deja
-  de listarlo al parar. En `main` no aparece nunca.
+  de listarlo al parar. No aparece en ninguna corrida de `main`.
 - **Sin actividad se libera:** oculta y sin nada en marcha se frena igual que en
   `main` (33 s frente a 34 s).
 - **Grabación hecha oculta:** 3909 de 3909 frames decodificados, sin huecos y con 0
   frames retrasados; lo mismo que con la ventana visible (3911 de 3911) y que `main`.
+  Sobre el `main` actual, oculta y con la pantalla bloqueada en 29 de 36 notas: 3904
+  de 3904.
 - **No pude bloquear la pantalla.** El estado que produje es la app oculta. La Mac
-  se bloqueó sola durante algunas corridas y cada una dice en cuántas notas (§4).
+  se bloqueó sola durante varias corridas y cada una dice en cuántas notas (§4).
 
 ## 1. Qué se entrega
 
@@ -46,7 +53,7 @@ imagen. Sí pasaba con una captura en escena cuya ventana había desaparecido. Y
 |---|---|---|
 | `idle` | Nada capturado en escena ni saliendo | Nada: puede frenar la app |
 | `capture` | Una captura de ventana, pantalla, aplicación o cámara está en escena | `NSActivityUserInitiatedAllowingIdleSystemSleep \| NSActivityLatencyCritical` |
-| `output` | Grabación, stream o replay buffer en marcha | `NSActivityUserInitiated \| NSActivityLatencyCritical`: además impide el reposo por inactividad |
+| `output` | Grabación, stream a uno o varios destinos, o replay buffer en marcha | `NSActivityUserInitiated \| NSActivityLatencyCritical`: además impide el reposo por inactividad |
 
 Las opciones están comprobadas contra `NSProcessInfo.h` del SDK instalado:
 `NSActivityUserInitiated` incluye `NSActivityIdleSystemSleepDisabled` (1 << 20) y la
@@ -58,12 +65,13 @@ apague.
 - **H11** dio a cada salida una actividad `UserInitiatedAllowingIdleSystemSleep |
   LatencyCritical` (`native/output-slots.inc`), desde la preparación del encoder hasta
   el fin de sus workers. `docs/h11-architecture-review.md` la describe como alcance
-  de lifecycle, no como corrección demostrada. Aquí queda medida: funciona.
+  de lifecycle, no como corrección demostrada. Aquí queda medido su efecto: con una
+  salida en marcha la app no se frena, y al terminar la salida cae a prioridad 4 en
+  2,5 s.
 - **`LSAppNapIsDisabled`** está en el `Info.plist` que escriben `scripts/bundle.py` y
   `bundle_portable.py`. No evita el freno: el trabajo del sondeo de dispositivos
-  (rama `claude/amazing-wescoff-44f1b5`, commit `47dc5b0`, `docs/h24-device-poll.md`;
-  esa rama no está en `main`) leyó con `ps` los 15 hilos de la app empaquetada del
-  propietario en prioridad 4 con la pantalla bloqueada.
+  (`docs/h24-device-poll.md`, en `main` desde `79a87aa`) leyó con `ps` los 15 hilos
+  de la app empaquetada del propietario en prioridad 4 con la pantalla bloqueada.
 - **`docs/decisions.md`** deja escrito que no se cambia la política de bloqueo ni de
   energía de la Mac y que no se automatiza el desbloqueo. Una actividad de proceso
   no es política global: vive y muere con el proceso que la pide.
@@ -90,18 +98,27 @@ ventana de la fixture propia `H21CaptureFixture`), `capture-lost` (la misma, y l
 fixture se cierra a los 3 s), `recording`, `replay` y `levels` (recorre los niveles
 sin esperar).
 
-«Antes» es `main` (`9239298`, binario `dc5bebfe8c77…`). «Después» es `3429b87`
-(binario `c8cf60e9b133…`): las primeras corridas se hicieron con el árbol aún sin
-confirmar (en `runs.json` llevan `commit: 9239298`) y `cargo build` sobre el commit
-no recompiló nada, mismo hash.
+Hay dos generaciones de binarios, porque `main` avanzó durante el trabajo:
+
+| Corridas | Binario | Árbol | sha256 |
+|---|---|---|---|
+| `main-…` | `main` de la base | `9239298` | `dc5bebfe8c77…` |
+| `change-…` | Cambio sobre la base | `3429b87` | `c8cf60e9b133…` |
+| `main2-…` | `main` actual | `328585b` | `e21e01fc251b…` |
+| `merged-…` | Cambio fusionado con el `main` actual | `d73bd5d` | `3683cb1d30de…` |
+
+Las primeras corridas `change-…` se hicieron con el árbol aún sin confirmar;
+`cargo build` sobre `3429b87` no recompiló nada, mismo hash. En `runs.json`, `commit`
+es el HEAD del checkout al lanzar la corrida y `binary_built_from` el árbol del
+binario.
 
 ## 4. Evidencia
 
 Datos reducidos en `docs/evidence/h24-process-activity/runs.json`: cada informe sin
 su lista de notas, con la serie de prioridades y los conteos. Los informes completos
-y dos de las grabaciones quedan en `var/h24-process-activity/`, que git ignora. Hay
-una corrida por celda, salvo el caso de la captura perdida, medido sin carga y con
-ella. `main-visible-idle-1` se lanzó como `main-locked-idle-1`; la pantalla ya
+y tres de las grabaciones quedan en `var/h24-process-activity/`, que git ignora. Hay
+una corrida por celda, salvo el caso de la captura perdida, medido sin carga, con
+ella y otra vez sobre el `main` actual. `main-visible-idle-1` se lanzó como `main-locked-idle-1`; la pantalla ya
 estaba desbloqueada en todas sus notas y se renombró.
 
 ### 4.1 Instancia oculta: antes y después
@@ -144,8 +161,8 @@ Lectura:
   La actividad por salida de H11 ya bastaba.
 - La cola de 110–190 ms aparece también con la ventana visible y sin nada en marcha
   (`main-visible-idle-1`: p99 117 ms, 40 de 350 respuestas por encima de 100 ms). Es
-  compatible con el sondeo periódico de dispositivos medido en el
-  `docs/h24-device-poll.md` de aquella rama; aquí no se volvió a comprobar.
+  compatible con el sondeo periódico de dispositivos de `docs/h24-device-poll.md`.
+  En el `main` actual, que ya lo saca del hilo propietario, no aparece (§4.5).
 
 ### 4.2 Pantalla bloqueada sin ocultar
 
@@ -191,6 +208,28 @@ Tras parar la grabación o el replay con la app oculta (`change-hidden-recording
 `change-hidden-replay-1`): `process_activity` vuelve a `idle`, no queda ninguna
 aserción y todos los hilos están en prioridad 4 a los 2,5 s.
 
+### 4.5 Confirmación sobre el `main` actual
+
+Las mismas situaciones con `main` en `328585b` y con el cambio fusionado (`d73bd5d`).
+
+| Corrida | Binario | Notas ocultas | Notas con pantalla bloqueada | Notas con todos los hilos en 4 | Primera (s) | `status`: n · p50 · p99 · máx (ms) | >1 s | TIMEOUT | Frames retrasados | `process_activity` |
+|---|---|---:|---:|---:|---:|---|---:|---:|---:|---|
+| `main2-hidden-capture-lost-1` | main | 36/36 | 36/36 | 32/36 | 15.7 | 340 · 85.7 · 156.1 · 222.0 | 0 | 0 | 1 | (no existe) |
+| `merged-hidden-capture-lost-1` | cambio | 37/37 | 37/37 | 0/37 | — | 408 · 26.9 · 35.8 · 40.2 | 0 | 0 | 0 | capture |
+| `main2-hidden-recording-1` | main | 36/36 | 36/36 | 0/36 | — | 436 · 7.5 · 14.4 · 16.1 | 0 | 0 | 0 | (no existe) |
+| `merged-hidden-recording-1` | cambio | 36/36 | 29/36 | 0/36 | — | 434 · 7.2 · 15.1 · 17.5 | 0 | 0 | 0 | output |
+
+- Captura perdida, desde la primera nota frenada de `main2`: 287 respuestas, p50
+  88.6 ms, p99 197.7 ms, máximo 222.0 ms. El freno pesa menos que sobre la base
+  porque el sondeo de dispositivos ya no ocupa al hilo propietario, pero sigue ahí:
+  la mediana de `status` es el triple.
+- Las dos grabaciones decodifican 3904 de 3904 frames, hueco mayor 34.0 ms, 0
+  retrasados, 0 saltados, 0 descartados. La del cambio tuvo además la pantalla
+  bloqueada en 29 de sus 36 notas y la aserción `PreventUserIdleSystemSleep`.
+- Al parar, las dos caen a prioridad 4 (19 de 19 hilos a los 2,5 s); la del cambio
+  informa `idle` y no deja aserciones.
+- `merged-levels-1` repite la tabla de §4.4 paso por paso.
+
 ## 5. Decisiones
 
 1. **Se libera cuando no produce.** No se desactiva App Nap para toda la app ni se
@@ -225,14 +264,17 @@ aserción y todos los hilos están en prioridad 4 a los 2,5 s.
 9. **La captura de prueba usa la fixture H21**, no la ventana de prueba del propio
    binario: sin bundle, esa ventana no tiene identificador y `add_source` la rechaza
    con `INVALID_WINDOW_IDENTITY`.
+10. **Multistream cuenta como salida; los subtítulos en vivo no suben el nivel.**
+    Llegaron con el `main` actual. El nivel `output` usa la misma condición que
+    `status` publica como `output_lifecycle.native_busy`. Los subtítulos ya sostienen
+    su propia actividad mientras escuchan (`native/caption-tap.inc`).
 
 ## 6. Scripts verificadores: `-NSAppSleepDisabled YES`
 
 Un verificador que arranca una instancia **sin** captura ni salida y la deja atrás
 (otra ventana delante, pantalla bloqueada en una corrida larga) la verá frenarse:
 respuestas más lentas y, con la CPU ocupada, `TIMEOUT` del socket de control
-(medido en el `docs/h24-device-poll.md` de aquella rama). Para que eso no contamine
-lo que mide:
+(medido en `docs/h24-device-poll.md`). Para que eso no contamine lo que mide:
 
 ```python
 subprocess.Popen([str(BINARY), '-NSAppSleepDisabled', 'YES'], cwd=ROOT, ...)
@@ -254,11 +296,14 @@ subprocess.Popen([str(BINARY), '-NSAppSleepDisabled', 'YES'], cwd=ROOT, ...)
 - **Pantalla bloqueada con el cambio y la ventana sin ocultar.** No hay corrida. Con
   el cambio y la pantalla bloqueada solo hay corridas que además estaban ocultas
   (las dos de captura perdida y la de `-NSAppSleepDisabled`).
-- **Grabación con el cambio bajo pantalla bloqueada.** No hay; sí con `main`.
+- **Grabación con el cambio bajo pantalla bloqueada y sin ocultar.** No hay; sí con
+  `main` de la base, y con el cambio oculta y bloqueada a la vez (§4.5).
 - **Cámara, pantalla completa y aplicación.** La regla las cubre por tipo y por
   prueba unitaria. No se abrió ninguna: no son contenido controlado. No se sabe si
   una cámara mantiene despierta la app por sí sola.
-- **Stream.** Comparte `outputs.busy()` con la grabación; no se emitió nada.
+- **Stream y multistream.** Comparten con la grabación la condición de «salida
+  ocupada»; no se emitió nada, ni a un receptor local.
+- **Subtítulos en vivo.** No se ejercitaron.
 - **Que la Mac no duerma de verdad.** Solo se comprobó que la aserción existe
   mientras hay salida y desaparece después.
 - **El freno de temporizadores, directamente.** Se midió por sus efectos: espera de
@@ -286,8 +331,9 @@ comparten socket. El script solo detiene los procesos que arrancó, por pid.
 
 ## 9. Verificación y archivos compartidos
 
-`RUSTUP_TOOLCHAIN=1.99.1 cargo test --locked` sobre este árbol, que incluye `main`:
-280 pasan, 0 fallan; 5 son nuevas (`core::process_activity::tests`).
+`RUSTUP_TOOLCHAIN=1.99.1 cargo test --locked` sobre `d73bd5d`, que incluye el `main`
+actual (`328585b`): 337 pasan, 0 fallan; 5 son nuevas
+(`core::process_activity::tests`). Sobre la base, `3429b87`: 280 pasan, 0 fallan.
 
 Compartidos tocados: `src/core.rs` (6 líneas añadidas y 1 quitada: módulo, campo,
 valor inicial, una llamada en `poll_health` y el campo en la línea de `status`) y

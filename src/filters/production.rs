@@ -134,7 +134,9 @@ impl Production {
             self.engine.sync_source_filters(source_id, &native)?;
             self.project.graph = Some(graph);
             self.project.version = self.schema_version();
-            Ok(json!({"source_id":source_id,"filter_id":added,"filters":chain}))
+            // The id the command acted on: the new one for an add.
+            let filter_id = added.or_else(|| command.filter_id().map(str::to_owned));
+            Ok(json!({"source_id":source_id,"filter_id":filter_id,"filters":chain}))
         })();
         match result {
             Ok(result) => {

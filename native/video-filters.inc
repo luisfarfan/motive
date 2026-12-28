@@ -228,11 +228,11 @@ char *motive_video_filter_state(motive_engine *e) {
         for(size_t j=0;j<s->filter_count;j++) {
             visual_filter *f=&s->filters[j];int index=s->source ? obs_source_filter_get_index(s->source,f->filter):-1;
             [filters addObject:@{@"id":@(f->id),@"type":@(f->type),@"enabled":@(obs_source_enabled(f->filter)),
-                @"attached":@(index>=0),@"native_index":@(index)}];
+                @"attached":index>=0?@YES:@NO,@"native_index":@(index)}];
         }
         [sources addObject:@{@"id":@(s->id),@"filters":filters,
             @"native_filter_count":@(s->source ? obs_source_filter_count(s->source):0),
-            @"frame_monitor":@(s->watch!=NULL),
+            @"frame_monitor":s->watch?@YES:@NO,
             @"width":@(s->source ? obs_source_get_width(s->source):0),@"height":@(s->source ? obs_source_get_height(s->source):0),
             @"base_width":@(s->source ? obs_source_get_base_width(s->source):0),@"base_height":@(s->source ? obs_source_get_base_height(s->source):0)}];
     }

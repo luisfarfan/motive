@@ -868,6 +868,15 @@ impl FilterCommand {
             | Self::RemoveVideoFilter { source_id, .. } => Some(source_id),
         }
     }
+    pub fn filter_id(&self) -> Option<&str> {
+        match self {
+            Self::UpdateVideoFilter { filter_id, .. }
+            | Self::SetVideoFilterEnabled { filter_id, .. }
+            | Self::MoveVideoFilter { filter_id, .. }
+            | Self::RemoveVideoFilter { filter_id, .. } => Some(filter_id),
+            _ => None,
+        }
+    }
     /// Pure edit of a proposed graph. Returns the id of an added filter.
     /// Nothing native is touched and the caller's graph is unchanged on error.
     pub fn edit(&self, graph: &mut Graph) -> anyhow::Result<Option<String>> {

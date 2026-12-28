@@ -7,7 +7,8 @@
  * that only observes frames) stays behind the user filters. */
 static const char *const video_filter_types[]={"chroma_key_filter_v2","color_key_filter_v2",
     "luma_key_filter_v2","crop_filter","color_filter_v2","clut_filter","mask_filter_v2",
-    "sharpness_filter_v2","scroll_filter","scale_filter","gpu_delay","motive_blur_filter"};
+    "sharpness_filter_v2","scroll_filter","scale_filter","gpu_delay","motive_blur_filter",
+    "motive_segmentation_filter","motive_backdrop_filter"};
 #define VIDEO_FILTER_TYPES (sizeof(video_filter_types)/sizeof(video_filter_types[0]))
 static bool video_filter_type_allowed(const char *type) {
     for(size_t i=0;i<VIDEO_FILTER_TYPES;i++) if(!strcmp(video_filter_types[i],type))return true;
@@ -109,6 +110,7 @@ static struct obs_source_info blur_filter_info={.id="motive_blur_filter",.type=O
     .output_flags=OBS_SOURCE_VIDEO,.get_name=blur_name,.create=blur_create,.destroy=blur_destroy,
     .update=blur_update,.get_defaults=blur_defaults,.video_render=blur_render};
 
+#include "virtual-background.inc"
 static bool video_filters_attempted,video_filters_module_loaded;
 /* The official module is optional at startup: Motive without it still runs,
  * and any chain that needs it is rejected with a precise code. */
@@ -123,6 +125,7 @@ static void video_filters_init(motive_engine *e) {
         memcpy(e->error,saved,sizeof(saved));
     }
     obs_register_source(&blur_filter_info);
+    virtual_background_register();
 }
 typedef struct {
     size_t count;
@@ -227,8 +230,11 @@ char *motive_video_filter_state(motive_engine *e) {
         visual_source *s=e->visuals[i];NSMutableArray *filters=[NSMutableArray array];
         for(size_t j=0;j<s->filter_count;j++) {
             visual_filter *f=&s->filters[j];int index=s->source ? obs_source_filter_get_index(s->source,f->filter):-1;
-            [filters addObject:@{@"id":@(f->id),@"type":@(f->type),@"enabled":@(obs_source_enabled(f->filter)),
-                @"attached":index>=0?@YES:@NO,@"native_index":@(index)}];
+            NSMutableDictionary *entry=[@{@"id":@(f->id),@"type":@(f->type),@"enabled":@(obs_source_enabled(f->filter)),
+                @"attached":index>=0?@YES:@NO,@"native_index":@(index)} mutableCopy];
+            if(!strcmp(f->type,"motive_segmentation_filter"))entry[@"segmentation"]=segmentation_state(f->filter);
+            if(!strcmp(f->type,"motive_backdrop_filter"))entry[@"backdrop"]=backdrop_state(f->filter);
+            [filters addObject:entry];
         }
         [sources addObject:@{@"id":@(s->id),@"filters":filters,
             @"native_filter_count":@(s->source ? obs_source_filter_count(s->source):0),

@@ -12,10 +12,16 @@ use std::collections::BTreeSet;
 
 pub mod production;
 pub mod protocol;
+pub mod virtual_background;
 
 pub const MAX_FILTERS_PER_SOURCE: usize = 8;
 /// Project schema that first describes filter chains.
 pub const PROJECT_VERSION: u32 = 7;
+/// Project schema that first describes the virtual background filters
+/// (`person_segmentation`, `backdrop`). A v7 reader does not know them.
+pub const VIRTUAL_BACKGROUND_VERSION: u32 = 8;
+/// Newest project schema this build reads and writes.
+pub const LATEST_PROJECT_VERSION: u32 = VIRTUAL_BACKGROUND_VERSION;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -32,9 +38,11 @@ pub enum FilterKind {
     Scale,
     RenderDelay,
     Blur,
+    PersonSegmentation,
+    Backdrop,
 }
 impl FilterKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::ChromaKey,
         Self::ColorKey,
         Self::LumaKey,
@@ -47,6 +55,8 @@ impl FilterKind {
         Self::Scale,
         Self::RenderDelay,
         Self::Blur,
+        Self::PersonSegmentation,
+        Self::Backdrop,
     ];
     /// Versioned libobs source id. The native bridge keeps the same closed list.
     pub fn native_id(self) -> &'static str {
@@ -63,6 +73,8 @@ impl FilterKind {
             Self::Scale => "scale_filter",
             Self::RenderDelay => "gpu_delay",
             Self::Blur => "motive_blur_filter",
+            Self::PersonSegmentation => "motive_segmentation_filter",
+            Self::Backdrop => "motive_backdrop_filter",
         }
     }
     /// Spanish label for the studio UI.
@@ -80,6 +92,8 @@ impl FilterKind {
             Self::Scale => "Escala / relación de aspecto",
             Self::RenderDelay => "Retardo de render",
             Self::Blur => "Desenfoque",
+            Self::PersonSegmentation => "Recorte de persona",
+            Self::Backdrop => "Fondo",
         }
     }
     pub fn defaults(self) -> FilterSettings {
@@ -159,8 +173,95 @@ impl FilterKind {
             },
             Self::RenderDelay => FilterSettings::RenderDelay { delay_ms: 0 },
             Self::Blur => FilterSettings::Blur { radius: 8. },
+            Self::PersonSegmentation => FilterSettings::PersonSegmentation {
+                quality: SegmentationQuality::Balanced,
+                edge_softness: 0.5,
+                edge_shift: 0.,
+                background_blur: 0.,
+            },
+            Self::Backdrop => FilterSettings::Backdrop {
+                background: BackdropSource::Color { color: 0x1b2838 },
+            },
         }
     }
+    /// Kinds of Motive's own, registered by the native bridge itself.
+    pub fn is_motive(self) -> bool {
+        matches!(self, Self::Blur | Self::PersonSegmentation | Self::Backdrop)
+    }
+    /// Kinds a project older than `VIRTUAL_BACKGROUND_VERSION` cannot hold.
+    pub fn requires_v8(self) -> bool {
+        matches!(self, Self::PersonSegmentation | Self::Backdrop)
+    }
+}
+
+/// Apple Vision person segmentation quality levels.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentationQuality {
+    Fast,
+    Balanced,
+    Accurate,
+}
+impl SegmentationQuality {
+    pub const ALL: [Self; 3] = [Self::Fast, Self::Balanced, Self::Accurate];
+    fn native(self) -> u32 {
+        match self {
+            Self::Fast => 0,
+            Self::Balanced => 1,
+            Self::Accurate => 2,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fast => "Rápida",
+            Self::Balanced => "Equilibrada",
+            Self::Accurate => "Precisa",
+        }
+    }
+}
+/// Scenes drawn by Motive itself (`virtual_background::backgrounds`).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BundledBackground {
+    Beach,
+    Sunset,
+    Studio,
+    Night,
+}
+impl BundledBackground {
+    pub const ALL: [Self; 4] = [Self::Beach, Self::Sunset, Self::Studio, Self::Night];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Beach => "Playa",
+            Self::Sunset => "Atardecer",
+            Self::Studio => "Estudio",
+            Self::Night => "Noche",
+        }
+    }
+    /// Versioned basename inside the private `backgrounds` data directory.
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Self::Beach => "beach-v1.png",
+            Self::Sunset => "sunset-v1.png",
+            Self::Studio => "studio-v1.png",
+            Self::Night => "night-v1.png",
+        }
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BackdropSource {
+    Color {
+        color: u32,
+    },
+    /// One of Motive's own generated scenes.
+    Bundled {
+        name: BundledBackground,
+    },
+    /// Managed image or video asset; a video loops without audio.
+    Asset {
+        asset_id: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -407,6 +508,18 @@ pub enum FilterSettings {
     Blur {
         radius: f32,
     },
+    /// Person matte from Apple Vision. `background_blur` 0 leaves the
+    /// background transparent; above 0 the real background stays, blurred.
+    PersonSegmentation {
+        quality: SegmentationQuality,
+        edge_softness: f32,
+        edge_shift: f32,
+        background_blur: f32,
+    },
+    /// Draws a background behind what the chain produced so far.
+    Backdrop {
+        background: BackdropSource,
+    },
 }
 
 /// Numeric limits, shared by validation, capabilities, MCP schemas and the UI.
@@ -430,6 +543,7 @@ pub mod limits {
     pub const ASPECT: (u32, u32) = (1, 100);
     pub const DELAY_MS: (u32, u32) = (0, 500);
     pub const BLUR_RADIUS: (f32, f32) = (0., 64.);
+    pub const EDGE_SHIFT: (f32, f32) = (-1., 1.);
 }
 
 fn float(name: &str, value: f32, (min, max): (f32, f32)) -> anyhow::Result<()> {
@@ -481,6 +595,8 @@ impl FilterSettings {
             Self::Scale { .. } => FilterKind::Scale,
             Self::RenderDelay { .. } => FilterKind::RenderDelay,
             Self::Blur { .. } => FilterKind::Blur,
+            Self::PersonSegmentation { .. } => FilterKind::PersonSegmentation,
+            Self::Backdrop { .. } => FilterKind::Backdrop,
         }
     }
     pub fn asset_id(&self) -> Option<&str> {
@@ -492,6 +608,9 @@ impl FilterSettings {
             Self::ImageMask {
                 asset_id: Some(asset_id),
                 ..
+            } => Some(asset_id),
+            Self::Backdrop {
+                background: BackdropSource::Asset { asset_id },
             } => Some(asset_id),
             _ => None,
         }
@@ -639,6 +758,23 @@ impl FilterSettings {
             },
             Self::RenderDelay { delay_ms } => integer("delay_ms", *delay_ms, DELAY_MS)?,
             Self::Blur { radius } => float("radius", *radius, BLUR_RADIUS)?,
+            Self::PersonSegmentation {
+                edge_softness,
+                edge_shift,
+                background_blur,
+                ..
+            } => {
+                float("edge_softness", *edge_softness, UNIT)?;
+                float("edge_shift", *edge_shift, EDGE_SHIFT)?;
+                float("background_blur", *background_blur, BLUR_RADIUS)?;
+            }
+            Self::Backdrop { background } => match background {
+                BackdropSource::Color { color: c } => color("color", *c)?,
+                BackdropSource::Bundled { .. } => {}
+                BackdropSource::Asset { asset_id } => {
+                    crate::core::overlays::assets::validate_id(asset_id)?
+                }
+            },
         }
         Ok(())
     }
@@ -743,6 +879,19 @@ impl FilterSettings {
             }
             Self::RenderDelay { delay_ms } => json!({"delay_ms":delay_ms}),
             Self::Blur { radius } => json!({"radius":number(*radius)}),
+            Self::PersonSegmentation {
+                quality,
+                edge_softness,
+                edge_shift,
+                background_blur,
+            } => json!({"quality":quality.native(),"edge_softness":number(*edge_softness),
+                "edge_shift":number(*edge_shift),"background_blur":number(*background_blur)}),
+            // The backdrop filter reads 0xRRGGBB. A managed video is always `.mkv`.
+            Self::Backdrop { background } => match background {
+                BackdropSource::Color { color } => json!({"mode":"color","color":color,"path":""}),
+                _ => json!({"mode":if path.is_some_and(|p| p.ends_with(".mkv")) {"video"} else {"image"},
+                    "color":0,"path":path.unwrap_or("")}),
+            },
         }
     }
 }
@@ -777,16 +926,26 @@ pub fn validate_chain<'a>(
     }
     Ok(())
 }
-pub fn any(graph: &Graph) -> bool {
-    graph.sources.iter().any(|s| !s.filters.is_empty())
-}
-/// Filters are the only reason a project is v7; older shapes keep their version.
-pub fn schema_version(graph: &Graph, base: u32) -> u32 {
-    if any(graph) {
-        base.max(PROJECT_VERSION)
+/// Lowest schema able to describe the chains of `graph`: 0 without filters,
+/// 7 with the OBS-backed kinds and the blur, 8 with the virtual background kinds.
+pub fn required_version(graph: &Graph) -> u32 {
+    let mut kinds = graph
+        .sources
+        .iter()
+        .flat_map(|s| s.filters.iter())
+        .map(|f| f.settings.kind())
+        .peekable();
+    if kinds.peek().is_none() {
+        0
+    } else if kinds.any(FilterKind::requires_v8) {
+        VIRTUAL_BACKGROUND_VERSION
     } else {
-        base
+        PROJECT_VERSION
     }
+}
+/// Filters are the only reason a project is v7 or v8; older shapes keep their version.
+pub fn schema_version(graph: &Graph, base: u32) -> u32 {
+    base.max(required_version(graph))
 }
 pub fn asset_refs(graph: &Graph) -> impl Iterator<Item = String> + '_ {
     graph
@@ -855,17 +1014,24 @@ pub enum FilterCommand {
         source_id: String,
         filter_id: String,
     },
+    /// «Fondo virtual»: a simple control that edits the same chains.
+    #[serde(untagged)]
+    VirtualBackground(virtual_background::VirtualBackgroundCommand),
 }
 impl FilterCommand {
     pub fn query(&self) -> bool {
-        matches!(
-            self,
-            Self::VideoFilterCapabilities | Self::VideoFilters { .. }
-        )
+        match self {
+            Self::VirtualBackground(command) => command.query(),
+            _ => matches!(
+                self,
+                Self::VideoFilterCapabilities | Self::VideoFilters { .. }
+            ),
+        }
     }
     pub fn source_id(&self) -> Option<&str> {
         match self {
             Self::VideoFilterCapabilities => None,
+            Self::VirtualBackground(command) => command.source_id(),
             Self::VideoFilters { source_id }
             | Self::AddVideoFilter { source_id, .. }
             | Self::UpdateVideoFilter { source_id, .. }
@@ -888,7 +1054,9 @@ impl FilterCommand {
     pub fn edit(&self, graph: &mut Graph) -> anyhow::Result<Option<String>> {
         let mut added = None;
         match self {
-            Self::VideoFilterCapabilities | Self::VideoFilters { .. } => {}
+            Self::VideoFilterCapabilities
+            | Self::VideoFilters { .. }
+            | Self::VirtualBackground(_) => {}
             Self::AddVideoFilter { source_id, kind } => {
                 anyhow::ensure!(
                     chain_mut(graph, source_id)?.len() < MAX_FILTERS_PER_SOURCE,
@@ -996,7 +1164,7 @@ mod tests {
                 settings
             );
         }
-        assert_eq!(native.len(), 12);
+        assert_eq!(native.len(), 14);
     }
 
     #[test]
@@ -1427,7 +1595,7 @@ mod tests {
         assert!(!String::from_utf8_lossy(&legacy_bytes).contains("filters"));
         let reloaded = parse_project(&legacy_bytes).unwrap();
         assert_eq!(reloaded.version, 3);
-        assert!(!any(reloaded.graph.as_ref().unwrap()));
+        assert_eq!(required_version(reloaded.graph.as_ref().unwrap()), 0);
 
         let mut graph = Graph::default();
         let crop = add(&mut graph, "main", FilterKind::Crop);

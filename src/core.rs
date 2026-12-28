@@ -2092,7 +2092,7 @@ fn command_error(e: anyhow::Error) -> Value {
 }
 fn validate_project_video(project: &Project) -> anyhow::Result<()> {
     anyhow::ensure!(
-        (1..=filters::PROJECT_VERSION).contains(&project.version),
+        (1..=filters::LATEST_PROJECT_VERSION).contains(&project.version),
         "PROJECT_VERSION_UNSUPPORTED"
     );
     anyhow::ensure!(
@@ -2108,8 +2108,10 @@ fn validate_project_video(project: &Project) -> anyhow::Result<()> {
         "PROJECT_VERSION_MISMATCH"
     );
     anyhow::ensure!(
-        project.version >= filters::PROJECT_VERSION
-            || project.graph.as_ref().is_none_or(|g| !filters::any(g)),
+        project
+            .graph
+            .as_ref()
+            .is_none_or(|g| project.version >= filters::required_version(g)),
         "PROJECT_VERSION_MISMATCH"
     );
     if let Some(video) = project.video {
@@ -2430,7 +2432,7 @@ mod tests {
         );
         assert!(
             serialize_project(&Project {
-                version: filters::PROJECT_VERSION + 1,
+                version: filters::LATEST_PROJECT_VERSION + 1,
                 ..Project::default()
             })
             .is_err()

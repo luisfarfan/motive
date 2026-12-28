@@ -53,6 +53,8 @@ fn main() {
         "VideoToolbox",
         "Security",
         "Carbon",
+        "Vision",
+        "CoreVideo",
     ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }

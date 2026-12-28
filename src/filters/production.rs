@@ -44,6 +44,20 @@ impl Production {
                 );
                 path
             }
+            FilterSettings::Backdrop {
+                background: BackdropSource::Bundled { name },
+            } => virtual_background::backgrounds::ensure(*name)?,
+            FilterSettings::Backdrop {
+                background: BackdropSource::Asset { asset_id },
+            } => {
+                anyhow::ensure!(!self.overlays.busy(), "ASSET_IMPORT_BUSY");
+                let (path, asset) = self.overlays.resolve(asset_id)?;
+                anyhow::ensure!(
+                    matches!(asset.kind, AssetKind::Image | AssetKind::Video),
+                    "ASSET_TYPE_MISMATCH: a background is an imported image or video"
+                );
+                path
+            }
             _ => return Ok(None),
         };
         Ok(Some(
@@ -84,9 +98,36 @@ impl Production {
     }
     pub fn video_filter_status(&self) -> Value {
         json!({"project_version":PROJECT_VERSION,"max_per_source":MAX_FILTERS_PER_SOURCE,
+            "virtual_backgrounds":self.virtual_background_summary(),
             "runtime":self.engine.video_filter_state()})
     }
+    /// Hands the chain of one edited source to libobs and, only if it was
+    /// accepted whole, replaces the project graph.
+    pub(in crate::core) fn commit_filter_chain(
+        &mut self,
+        graph: Graph,
+        source_id: &str,
+    ) -> anyhow::Result<Vec<Filter>> {
+        let chain = graph
+            .sources
+            .iter()
+            .find(|s| s.id == source_id)
+            .expect("edited source")
+            .filters
+            .clone();
+        let native = self.native_filter_chain(&chain)?;
+        self.engine.sync_source_filters(source_id, &native)?;
+        self.project.graph = Some(graph);
+        self.project.version = self.schema_version();
+        Ok(chain)
+    }
     pub(in crate::core) fn apply_filter(&mut self, command: FilterCommand, origin: &str) -> Value {
+        let command = match command {
+            FilterCommand::VirtualBackground(command) => {
+                return self.apply_virtual_background(command, origin);
+            }
+            command => command,
+        };
         let query = command.query();
         let label = serde_json::to_value(&command).unwrap()["op"]
             .as_str()
@@ -125,17 +166,7 @@ impl Production {
             let mut graph = self.graph().clone();
             let added = command.edit(&mut graph)?;
             let source_id = command.source_id().expect("mutations name a source");
-            let chain = graph
-                .sources
-                .iter()
-                .find(|s| s.id == source_id)
-                .expect("edited source")
-                .filters
-                .clone();
-            let native = self.native_filter_chain(&chain)?;
-            self.engine.sync_source_filters(source_id, &native)?;
-            self.project.graph = Some(graph);
-            self.project.version = self.schema_version();
+            let chain = self.commit_filter_chain(graph, source_id)?;
             // The id the command acted on: the new one for an add.
             let filter_id = added.or_else(|| command.filter_id().map(str::to_owned));
             Ok(json!({"source_id":source_id,"filter_id":filter_id,"filters":chain}))

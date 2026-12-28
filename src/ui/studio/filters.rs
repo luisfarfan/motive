@@ -5,8 +5,9 @@ use super::*;
 use crate::core::{
     data_dir,
     filters::{
-        BundledLut, Filter, FilterCommand, FilterKind, FilterSettings, KeyColor, LutSource,
-        MAX_FILTERS_PER_SOURCE, MaskMode, Sampling, ScaleTarget, limits,
+        BackdropSource, BundledBackground, BundledLut, Filter, FilterCommand, FilterKind,
+        FilterSettings, KeyColor, LutSource, MAX_FILTERS_PER_SOURCE, MaskMode, Sampling,
+        ScaleTarget, SegmentationQuality, limits,
     },
     overlays::{
         OverlayCommand,
@@ -47,7 +48,10 @@ pub(super) struct FiltersUi {
     runtime_revision: Option<u64>,
     /// Debug builds only, see `inspect_on_launch`.
     inspect: Option<bool>,
+    virtual_background: virtual_background::Ui,
 }
+#[path = "virtual_background.rs"]
+mod virtual_background;
 struct Controls {
     signature: String,
     numbers: Vec<Number>,
@@ -217,6 +221,18 @@ fn fields(settings: &FilterSettings, extent: f32) -> Vec<Field> {
             vec![f("/delay_ms", "Retardo", span(DELAY_MS), 1., " ms")]
         }
         FilterSettings::Blur { .. } => vec![f("/radius", "Radio", BLUR_RADIUS, 0.5, " px")],
+        FilterSettings::PersonSegmentation { .. } => vec![
+            f("/edge_softness", "Suavizado del borde", UNIT, 0.01, ""),
+            f("/edge_shift", "Ajuste del borde", EDGE_SHIFT, 0.01, ""),
+            f(
+                "/background_blur",
+                "Desenfoque del fondo real",
+                BLUR_RADIUS,
+                0.5,
+                " px",
+            ),
+        ],
+        FilterSettings::Backdrop { .. } => vec![],
     }
 }
 fn color_fields(settings: &FilterSettings) -> Vec<(&'static str, &'static str)> {
@@ -234,6 +250,9 @@ fn color_fields(settings: &FilterSettings) -> Vec<(&'static str, &'static str)> 
             ("/color_add", "Sumar color"),
         ],
         FilterSettings::ImageMask { .. } => vec![("/color", "Color")],
+        FilterSettings::Backdrop {
+            background: BackdropSource::Color { .. },
+        } => vec![("/background/color", "Color de fondo")],
         _ => vec![],
     }
 }
@@ -247,12 +266,29 @@ fn asset_label(asset: &Asset) -> String {
     match asset.kind {
         AssetKind::Lut if asset.height == 3 => format!(".cube {0}³ · {short}", asset.width),
         AssetKind::Lut => format!(".cube 1D {} · {short}", asset.width),
+        AssetKind::Video => format!("Vídeo {}×{} · {short}", asset.width, asset.height),
         _ => format!("PNG {}×{} · {short}", asset.width, asset.height),
     }
 }
 fn is_lut(asset: &Asset) -> bool {
     asset.kind == AssetKind::Lut
         || (asset.kind == AssetKind::Image && asset.width == 512 && asset.height == 512)
+}
+/// Which managed assets a filter can use.
+#[derive(Clone, Copy, PartialEq)]
+enum Wanted {
+    Lut,
+    Mask,
+    Backdrop,
+}
+impl Wanted {
+    fn admits(self, asset: &Asset) -> bool {
+        match self {
+            Self::Lut => is_lut(asset),
+            Self::Mask => asset.kind == AssetKind::Image,
+            Self::Backdrop => matches!(asset.kind, AssetKind::Image | AssetKind::Video),
+        }
+    }
 }
 fn wrap() -> Div {
     div().flex().flex_wrap().gap(px(4.))
@@ -520,6 +556,17 @@ impl Studio {
                     cx,
                 );
             }
+            (Some(asset), Some(FilterKind::Backdrop)) if Wanted::Backdrop.admits(&asset) => {
+                self.filter_modify(
+                    &target,
+                    |s| {
+                        if let FilterSettings::Backdrop { background } = s {
+                            *background = BackdropSource::Asset { asset_id: asset.id }
+                        }
+                    },
+                    cx,
+                );
+            }
             (Some(_), Some(FilterKind::Lut)) => {
                 self.message =
                     "El archivo se importó, pero no es un LUT: usa .cube o un PNG de 512 × 512."
@@ -620,6 +667,7 @@ impl Studio {
             self.filters_ui.runtime = self.production.engine.video_filter_state();
             self.filters_ui.runtime_revision = Some(self.production.revision);
         }
+        self.sync_virtual_background(source.as_deref(), w, cx);
         if self.filters_ui.inspect == Some(true)
             && let Some(source_id) = &source
         {
@@ -641,7 +689,9 @@ impl Studio {
         if !self.filters_ui.assets_loaded
             && matches!(
                 filter.settings,
-                FilterSettings::Lut { .. } | FilterSettings::ImageMask { .. }
+                FilterSettings::Lut { .. }
+                    | FilterSettings::ImageMask { .. }
+                    | FilterSettings::Backdrop { .. }
             )
         {
             self.refresh_filter_assets();
@@ -832,22 +882,12 @@ impl Studio {
         &self,
         target: &Target,
         current: Option<&str>,
-        lut: bool,
+        wanted: Wanted,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
         let ui = &self.filters_ui;
-        let candidates: Vec<&Asset> = ui
-            .assets
-            .iter()
-            .filter(|a| {
-                if lut {
-                    is_lut(a)
-                } else {
-                    a.kind == AssetKind::Image
-                }
-            })
-            .collect();
+        let candidates: Vec<&Asset> = ui.assets.iter().filter(|a| wanted.admits(a)).collect();
         let busy = ui.choosing || ui.import.is_some();
         let import_target = target.clone();
         wrap()
@@ -865,6 +905,11 @@ impl Studio {
                             }
                         }
                         FilterSettings::ImageMask { asset_id, .. } => *asset_id = Some(id.clone()),
+                        FilterSettings::Backdrop { background } => {
+                            *background = BackdropSource::Asset {
+                                asset_id: id.clone(),
+                            }
+                        }
                         _ => {}
                     },
                     cx,
@@ -875,10 +920,12 @@ impl Studio {
                     "filter-import",
                     if busy {
                         "Importando…"
-                    } else if lut {
-                        "Importar .cube o PNG 512 × 512…"
                     } else {
-                        "Importar imagen…"
+                        match wanted {
+                            Wanted::Lut => "Importar .cube o PNG 512 × 512…",
+                            Wanted::Mask => "Importar imagen…",
+                            Wanted::Backdrop => "Importar imagen o vídeo…",
+                        }
                     },
                 )
                 .icon(IconName::FolderOpen)
@@ -992,7 +1039,7 @@ impl Studio {
                         },
                     )))
                     .child(label("LUT importados", p.secondary))
-                    .child(self.asset_choices(target, asset, true, p, cx))
+                    .child(self.asset_choices(target, asset, Wanted::Lut, p, cx))
                     .child(self.toggle(
                         "filter-lut-alpha",
                         "Conservar la transparencia de la fuente",
@@ -1040,7 +1087,7 @@ impl Studio {
                         },
                         p.secondary,
                     ))
-                    .child(self.asset_choices(target, asset_id.as_deref(), false, p, cx))
+                    .child(self.asset_choices(target, asset_id.as_deref(), Wanted::Mask, p, cx))
                     .child(self.toggle(
                         "filter-mask-stretch",
                         "Estirar la imagen a la fuente",
@@ -1179,6 +1226,80 @@ impl Studio {
                     "La imagen queda en negro mientras se llena el retardo.",
                     p.muted,
                 ));
+            }
+            FilterSettings::PersonSegmentation { quality, .. } => {
+                content = content
+                    .child(label("Calidad del recorte", p.secondary))
+                    .child(wrap().children(SegmentationQuality::ALL.into_iter().enumerate().map(
+                        |(i, value)| {
+                            self.setter(
+                                ("filter-segmentation-quality", i),
+                                value.label(),
+                                *quality == value,
+                                target,
+                                move |s| {
+                                    if let FilterSettings::PersonSegmentation { quality, .. } = s {
+                                        *quality = value
+                                    }
+                                },
+                                cx,
+                            )
+                        },
+                    )))
+                    .child(label(
+                        "Apple Vision recorta a la persona en este Mac. Con desenfoque 0 el fondo queda transparente.",
+                        p.muted,
+                    ));
+            }
+            FilterSettings::Backdrop { background } => {
+                let bundled = match background {
+                    BackdropSource::Bundled { name } => Some(*name),
+                    _ => None,
+                };
+                let asset = match background {
+                    BackdropSource::Asset { asset_id } => Some(asset_id.as_str()),
+                    _ => None,
+                };
+                content = content
+                    .child(
+                        wrap()
+                            .child(self.setter(
+                                "filter-backdrop-color",
+                                "Color",
+                                matches!(background, BackdropSource::Color { .. }),
+                                target,
+                                |s| {
+                                    if let FilterSettings::Backdrop { background } = s
+                                        && !matches!(background, BackdropSource::Color { .. })
+                                    {
+                                        *background = BackdropSource::Color { color: 0x1b2838 }
+                                    }
+                                },
+                                cx,
+                            ))
+                            .children(BundledBackground::ALL.into_iter().enumerate().map(
+                                |(i, name)| {
+                                    self.setter(
+                                        ("filter-backdrop-bundled", i),
+                                        name.label(),
+                                        bundled == Some(name),
+                                        target,
+                                        move |s| {
+                                            if let FilterSettings::Backdrop { background } = s {
+                                                *background = BackdropSource::Bundled { name }
+                                            }
+                                        },
+                                        cx,
+                                    )
+                                },
+                            )),
+                    )
+                    .child(label("Imágenes y vídeos importados", p.secondary))
+                    .child(self.asset_choices(target, asset, Wanted::Backdrop, p, cx))
+                    .child(label(
+                        "El fondo cubre toda la fuente y se dibuja detrás de lo que dejan los filtros anteriores.",
+                        p.muted,
+                    ));
             }
             _ => {}
         }

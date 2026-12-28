@@ -61,6 +61,9 @@ impl Studio {
                     if panel == Panel::Destinations {
                         v.prepare_destination_draft(None, w, cx);
                     }
+                    if panel == Panel::Captions {
+                        v.production.check_caption_languages();
+                    }
                     if panel == Panel::Connectors {
                         v.prepare_connectors(w, cx);
                     }
@@ -107,6 +110,9 @@ impl Studio {
                 .when(panel == Panel::Social, |button| {
                     button.accessibility_label("Chat y alertas")
                 })
+                .when(panel == Panel::Captions, |button| {
+                    button.accessibility_label("Subtítulos")
+                })
                 .tooltip(match id {
                     "audio" => "Configurar mixer de audio",
                     "profiles" => "Perfiles de salida",
@@ -120,6 +126,7 @@ impl Studio {
                     "hotkeys" => "Atajos globales",
                     "connectors" => "Conectar cuenta de Twitch, YouTube o Kick",
                     "social" => "Chat y alertas de tu audiencia",
+                    "captions" => "Subtítulos en vivo",
                     _ => text,
                 }),
             None,
@@ -164,6 +171,7 @@ impl Studio {
                     .child(dot(color))
                     .child(caption),
             )
+            .children(self.captions_indicator(status))
             .child(
                 row()
                     .flex_1()
@@ -189,6 +197,7 @@ impl Studio {
                     .child(self.panel_button(Panel::Destinations, "", IconName::Globe, cx))
                     .child(self.panel_button(Panel::Connectors, "", IconName::CircleUser, cx))
                     .child(self.panel_button(Panel::Social, "", IconName::MessageCircle, cx))
+                    .child(self.panel_button(Panel::Captions, "", IconName::Captions, cx))
                     .child(self.panel_button(Panel::LiveDeck, "Live Deck", IconName::Layers, cx))
                     .child(self.panel_button(Panel::Agent, "MCP", IconName::Circle, cx))
                     .child(self.output_control(status, OutputTarget::Recording, true, cx))

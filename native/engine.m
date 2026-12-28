@@ -10,6 +10,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <VideoToolbox/VideoToolbox.h>
 #include "output-diagnostics.h"
+#include "output-timeline.h"
 #include "process-identity.h"
 
 /* Control entry points run on the main/GPUI owner. OBS owns rendering, mixing
@@ -41,6 +42,7 @@ typedef struct {
     uint32_t frames,encoded_frames;
     int drops;
     output_packet_trace packet_trace;
+    output_timeline timeline;
     bool packet_observer_registered;
     uint64_t stop_requested_ns,stop_returned_ns,quiescent_ns;
     char selected_encoder[512],fallback_reason[128];
@@ -432,6 +434,7 @@ void motive_free(char *value) { free(value); }
 #include "graph.inc"
 #include "overlays/integration.inc"
 #include "overlays/chat_messages.inc"
+#include "overlays/caption_text.inc"
 #include "studio-preview.inc"
 void motive_request_permission(int kind) {
     if (kind==0) CGRequestScreenCaptureAccess();

@@ -339,7 +339,7 @@ impl Production {
             }
         }
     }
-    fn add_social_overlay(
+    pub(super) fn add_social_overlay(
         &mut self,
         scene_id: &str,
         name: &str,
@@ -516,7 +516,7 @@ impl Production {
             }
         }
     }
-    fn update_overlay_definition(
+    pub(super) fn update_overlay_definition(
         &mut self,
         source_id: String,
         definition: Definition,

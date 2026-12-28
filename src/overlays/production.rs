@@ -325,6 +325,10 @@ impl Production {
                     Definition::Widget { .. } => 16 * 1024 * 1024,
                     // The composed box, its messages and those leaving it.
                     Definition::Chat { chat } => chat.width as u64 * chat.height as u64 * 8 * 3,
+                    // The caption shown and the one replacing it.
+                    Definition::Caption { caption } => {
+                        caption.width as u64 * caption.height as u64 * 8 * 2
+                    }
                     _ => 0,
                 };
                 videos += usize::from(matches!(definition, Definition::Video { .. }));

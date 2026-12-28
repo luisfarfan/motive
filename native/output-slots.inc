@@ -15,6 +15,7 @@ static void output_packet_observed(obs_output_t *output,struct encoder_packet *p
     uint64_t sequence=atomic_fetch_add(&trace->sequence,1)+1;
     bool video=packet->type==OBS_ENCODER_VIDEO;
     atomic_fetch_add(video ? &trace->video_packets:&trace->audio_packets,1);
+    if(video)output_timeline_observe(&s->timeline,packet->sys_dts_usec,packet->dts_usec);
     if(atomic_flag_test_and_set_explicit(&trace->guard,memory_order_acquire)) {
         atomic_fetch_add(&trace->missed,1);return;
     }
@@ -77,6 +78,20 @@ char *motive_output_packet_trace(motive_engine *e,unsigned target) {
     return strdup([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
 }
 
+/* System microseconds; see output-timeline.h. Owner thread. */
+char *motive_output_timeline(motive_engine *e,unsigned target) {
+    if(target>1)return NULL;
+    output_timeline *t=&e->outputs[target].timeline;NSMutableArray *segments=[NSMutableArray array];bool overflow;
+    /* The packet thread holds this for nanoseconds and never waits for it. */
+    while(atomic_flag_test_and_set_explicit(&t->guard,memory_order_acquire)) {}
+    unsigned count=t->count;output_segment copy[MOTIVE_TIMELINE_SEGMENTS];
+    memcpy(copy,t->segments,count*sizeof(*copy));overflow=t->overflow;
+    atomic_flag_clear_explicit(&t->guard,memory_order_release);
+    for(unsigned i=0;i<count;i++)[segments addObject:@{@"start_us":@(copy[i].start_usec),
+        @"end_us":@(copy[i].end_usec),@"origin_us":@(copy[i].origin_usec)}];
+    NSData *json=[NSJSONSerialization dataWithJSONObject:@{@"segments":segments,@"overflow":@(overflow)} options:0 error:nil];
+    return strdup([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
+}
 static void output_started(void *data,calldata_t *cd) {
     (void)cd;output_slot *s=data;
     atomic_store(&s->started_ns,os_gettime_ns());
@@ -193,7 +208,7 @@ static bool prepare_output_slot(motive_engine *e,unsigned target,bool legacy) {
     }
     release_output_slot(s);e->last_output=target;
     s->bytes=0;s->frames=0;s->encoded_frames=0;s->drops=0;
-    output_trace_reset(&s->packet_trace);
+    output_trace_reset(&s->packet_trace);output_timeline_reset(&s->timeline);
     s->stop_requested_ns=0;s->stop_returned_ns=0;s->quiescent_ns=0;
     s->network_output=target==1 && !legacy;s->legacy_udp=legacy;s->rtmp_output=false;
     s->pause_started_ns=0;s->paused_ns=0;

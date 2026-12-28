@@ -258,6 +258,7 @@ def main():
                 'NSMicrophoneUsageDescription': 'Motive usa la entrada de audio que eliges para tu producción.',
                 'NSCameraUsageDescription': 'Motive usa únicamente la cámara que eliges para tu producción.',
                 'NSScreenCaptureUsageDescription': 'Motive captura la ventana, aplicación o pantalla y el audio que eliges.',
+                'NSSpeechRecognitionUsageDescription': 'Motive crea subtítulos en este Mac con la entrada que eliges. El audio no sale del equipo.',
             }, stream)
         (contents / 'Resources/MotivePortable.json').write_text(
             json.dumps({'version': 1, 'runtime_layout': 'macos-portable-v1'}) + '\n')

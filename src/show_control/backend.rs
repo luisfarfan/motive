@@ -408,6 +408,7 @@ impl Production {
                     overlays::Definition::Image { .. } => actions::SourceKind::Image,
                     overlays::Definition::Video { .. } => actions::SourceKind::Video,
                     overlays::Definition::Chat { .. } => actions::SourceKind::Chat,
+                    overlays::Definition::Caption { .. } => actions::SourceKind::Caption,
                     overlays::Definition::Widget { widget } => match widget.kind {
                         overlays::WidgetKind::Alert => actions::SourceKind::Alert,
                         overlays::WidgetKind::Countdown => actions::SourceKind::Countdown,

@@ -37,6 +37,34 @@ fn main() {
         .file("native/clip.c")
         .include(root.join(".deps/obs-deps-2026-10-23-universal/include"))
         .compile("motive_clip");
+    // On-device speech recognition only has a Swift API (macOS 26). Newer
+    // symbols are weak, so the application still starts on macOS 15.
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let sdk = std::process::Command::new("xcrun")
+        .args(["--sdk", "macosx", "--show-sdk-path"])
+        .output()
+        .expect("locate the macOS SDK");
+    let sdk = PathBuf::from(String::from_utf8(sdk.stdout).expect("SDK path").trim());
+    assert!(
+        std::process::Command::new("xcrun")
+            .args(["swiftc", "-emit-library", "-static", "-parse-as-library", "-O"])
+            .args(["-target", "arm64-apple-macos15.0", "-module-name", "MotiveSpeech"])
+            .arg("-sdk")
+            .arg(&sdk)
+            .arg(root.join("native/speech.swift"))
+            .arg("-o")
+            .arg(out.join("libmotive_speech.a"))
+            .status()
+            .expect("run swiftc")
+            .success(),
+        "native/speech.swift needs the macOS 26 SDK"
+    );
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!(
+        "cargo:rustc-link-search=native={}",
+        sdk.join("usr/lib/swift").display()
+    );
+    println!("cargo:rustc-link-lib=static=motive_speech");
     println!("cargo:rustc-link-search=native={}", obs.display());
     for library in ["avformat", "avfilter", "avcodec", "avutil"] {
         println!("cargo:rustc-link-lib=dylib={library}");

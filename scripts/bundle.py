@@ -38,6 +38,7 @@ with (app / 'Info.plist').open('wb') as f:
         'NSMicrophoneUsageDescription': 'Motive usa la entrada de audio que eliges para tu producción local.',
         'NSCameraUsageDescription': 'Motive usa únicamente la cámara que eliges para tu producción local.',
         'NSScreenCaptureUsageDescription': 'Motive captura únicamente la ventana elegida para tu producción.',
+        'NSSpeechRecognitionUsageDescription': 'Motive crea subtítulos en este Mac con la entrada que eliges. El audio no sale del equipo.',
     }, f)
 subprocess.run(['codesign', '--force', '--sign', args.sign_identity, str(app.parent)], check=True)
 print(app.parent)

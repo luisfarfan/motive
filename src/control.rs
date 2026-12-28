@@ -174,6 +174,7 @@ pub fn send(command: Value, origin: &str) -> Value {
         || crate::core::connectors::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::filters::protocol::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::social::is_query(command["op"].as_str().unwrap_or(""))
+        || crate::core::captions::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::clip_runtime::is_query(command["op"].as_str().unwrap_or(""))
         || matches!(
             command["op"].as_str(),
@@ -732,6 +733,7 @@ pub fn tools() -> Vec<Value> {
     result.extend(crate::core::connectors::tools());
     result.extend(crate::core::filters::protocol::tools());
     result.extend(crate::core::social::tools());
+    result.extend(crate::core::captions::tools());
     result.extend([
         tool("memory_diagnostics", "Diagnóstico de memoria del propio proceso, solo bajo demanda; no inspecciona otras aplicaciones.", json!({}), &[], true),
         tool("creator_packs", "Estado compartido del plan e instalación local de Creator Packs. No instala ni descarga contenido.", json!({}), &[], true),

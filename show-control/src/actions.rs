@@ -333,6 +333,7 @@ pub enum SourceKind {
     Alert,
     Countdown,
     Chat,
+    Caption,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

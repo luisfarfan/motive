@@ -80,6 +80,7 @@ impl Production {
         target: OutputTarget,
         legacy_udp: bool,
     ) -> anyhow::Result<()> {
+        self.follow_recording(true);
         anyhow::ensure!(
             !(target == OutputTarget::Streaming && self.external_destination_selected()),
             "LOCAL_STREAM_APPROVAL_REQUIRED"

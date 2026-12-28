@@ -8,6 +8,7 @@ use crate::{
 };
 use serde::Serialize;
 use std::{
+    collections::BTreeSet,
     ffi::{CStr, CString},
     fs::File,
     os::{
@@ -61,6 +62,8 @@ pub struct Recording {
     pub clip: bool,
     /// Closed, so `create_clip` accepts it.
     pub clippable: bool,
+    /// Caption files beside it, by extension.
+    pub captions: Vec<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -98,6 +101,8 @@ struct FileEntry {
 #[derive(Default)]
 struct Scan {
     entries: Vec<FileEntry>,
+    /// Names of the caption files Motive wrote beside its recordings.
+    captions: BTreeSet<String>,
     observed_unix_ms: Option<u64>,
     scanned_entries: usize,
     omitted_entries: usize,
@@ -129,6 +134,17 @@ impl Library {
             rescan: false,
             clips: Clips::default(),
         }
+    }
+    /// Something beside the recordings changed; the next poll reads it.
+    pub fn rescan(&mut self) {
+        self.rescan = true;
+    }
+    fn captions_of(&self, id: &str) -> Vec<&'static str> {
+        let stem = id.split_once('.').map_or(id, |parts| parts.0);
+        CAPTION_FILES
+            .into_iter()
+            .filter(|extension| self.scan.captions.contains(&format!("{stem}.{extension}")))
+            .collect()
     }
     pub fn busy(&self) -> bool {
         self.pending.is_some() || self.remux.busy() || self.clips.busy()
@@ -252,6 +268,7 @@ impl Library {
                         && !self.remux.busy(),
                     clip: is_clip(&entry.id),
                     clippable: !(owns && output.native_busy),
+                    captions: self.captions_of(&entry.id),
                 }
             })
             .collect();
@@ -285,6 +302,13 @@ pub(crate) fn valid_id(id: &str) -> bool {
         .filter(|_| id.ends_with(".mp4"))
         .unwrap_or(stamp);
     (1..=24).contains(&stamp.len()) && stamp.bytes().all(|b| b.is_ascii_digit())
+}
+
+const CAPTION_FILES: [&str; 2] = ["srt", "vtt"];
+fn is_caption_file(name: &str) -> bool {
+    name.split_once('.').is_some_and(|(stem, extension)| {
+        CAPTION_FILES.contains(&extension) && valid_id(&format!("{stem}.mkv"))
+    })
 }
 
 pub(crate) fn is_clip(id: &str) -> bool {
@@ -372,7 +396,8 @@ fn scan_directory(directory: &Path) -> Result<Scan> {
             scan.omitted_entries += 1;
             continue;
         };
-        if !valid_id(id) {
+        let caption = is_caption_file(id);
+        if !valid_id(id) && !caption {
             scan.omitted_entries += 1;
             continue;
         }
@@ -383,6 +408,10 @@ fn scan_directory(directory: &Path) -> Result<Scan> {
             || stat.st_size < 0
         {
             scan.omitted_entries += 1;
+            continue;
+        }
+        if caption {
+            scan.captions.insert(id.into());
             continue;
         }
         let modified = u64::try_from(stat.st_mtime)
@@ -572,6 +601,36 @@ mod tests {
         assert_eq!(scan.scanned_entries, SCAN_LIMIT);
         assert_eq!(scan.entries.len(), DISPLAY_LIMIT);
         assert!(scan.truncated);
+    }
+
+    #[test]
+    fn caption_files_are_listed_with_their_recording() {
+        let f = Fixture::new();
+        for name in [
+            "motive-1.mkv",
+            "motive-1.mp4",
+            "motive-2.mkv",
+            "motive-1.srt",
+        ] {
+            fs::write(f.0.join(name), b"x").unwrap();
+        }
+        fs::write(f.0.join("motive-1.vtt"), b"x").unwrap();
+        fs::write(f.0.join("notes.srt"), b"x").unwrap();
+        symlink(f.0.join("notes.srt"), f.0.join("motive-2.srt")).unwrap();
+        let mut library = Library::at(f.0.clone());
+        library.scan = scan_directory(&f.0).unwrap();
+        assert_eq!(library.scan.omitted_entries, 2);
+        let snapshot = library.snapshot(&OutputRegistry::default().recording);
+        assert_eq!(snapshot.items.len(), 3);
+        for item in snapshot.items {
+            let expected: &[&str] = if item.id == "motive-2.mkv" {
+                &[]
+            } else {
+                &["srt", "vtt"]
+            };
+            assert_eq!(item.captions, expected, "{}", item.id);
+        }
+        assert!(prepare_reveal_in(&f.0, "motive-1.srt").is_err());
     }
 
     #[test]

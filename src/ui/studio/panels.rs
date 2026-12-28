@@ -22,6 +22,7 @@ impl Studio {
             "hotkeys" => "Atajos globales",
             "connectors" => "Cuentas conectadas",
             "social" => "Chat y alertas",
+            "captions" => "Subtítulos",
             _ => "Estudio",
         };
         let mut content = col().gap(px(8.));
@@ -88,6 +89,9 @@ impl Studio {
             }
             "social" => {
                 content = content.child(self.social_panel(cx));
+            }
+            "captions" => {
+                content = content.child(self.captions_panel(cx));
             }
             "add-source" => {
                 content = content.child(self.device_picker(cx));
@@ -253,6 +257,7 @@ impl Studio {
                     && panel != "hotkeys"
                     && panel != "connectors"
                     && panel != "social"
+                    && panel != "captions"
                     && self.forms.revision != self.production.revision,
                 |d| {
                     d.child(label(

@@ -84,9 +84,14 @@ impl Studio {
         success: &'static str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let done = self.command(Command::Social(command), "UI", cx)["ok"] == true;
+        let reply = self.command(Command::Social(command), "UI", cx);
+        let done = reply["ok"] == true;
         if done {
-            self.message = success.into();
+            self.message = if reply["result"]["pending"] == true {
+                "Hay una animación en curso. El estilo se aplicará al terminar.".into()
+            } else {
+                success.into()
+            };
             cx.notify();
         }
         done
@@ -304,6 +309,12 @@ impl Studio {
                 .selected(source["style"] == serde_json::json!(style))
             });
             body = body.child(row().flex_wrap().children(styles));
+            if !source["pending_style"].is_null() {
+                body = body.child(note(
+                    "El nuevo estilo se aplicará al terminar la animación.",
+                    p.muted,
+                ));
+            }
         }
         if sources.is_none_or(|sources| sources.is_empty()) {
             body = body
@@ -396,6 +407,20 @@ impl Studio {
             .disabled(!idle)
         };
         body = body.child(row().child(main));
+        if !alerts["resume_source_id"].is_null() {
+            body = body
+                .child(note(
+                    "Las dejaste activas. Volverán solas cuando restaures el proyecto que tiene la alerta.",
+                    p.muted,
+                ))
+                .child(row().child(self.social_button(
+                    "social-forget",
+                    "No reactivar",
+                    "Motive ya no activará las alertas solas.",
+                    SocialCommand::DeactivateSocialAlerts,
+                    cx,
+                )));
+        }
         if let Some(message) = alerts["waiting_message"].as_str() {
             body = body.child(note(message.to_owned(), p.warn));
         }

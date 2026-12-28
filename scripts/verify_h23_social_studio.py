@@ -108,6 +108,7 @@ def contracts():
     alert('bits', minimum=500)
     ctl('test_social_event', event='bits')
     alert('follow', enabled=False)
+    wait('change applied', lambda a: not a['changes_pending'])
     check('a disabled kind is refused', code('test_social_event', event='follow') == 'ALERT_KIND_DISABLED')
     alert('follow', enabled=True, cooldown_seconds=60)
     wait('pending rules applied', lambda a: not a['changes_pending'] and not a['on_screen'] and a['raised'] == 4)
@@ -120,6 +121,19 @@ def contracts():
     check('templates are validated', code('configure_social_alert', kind='follow', enabled=True, minimum=0, cooldown_seconds=0,
                                          title='{token}', subtitle='', entrance='none') == 'INVALID_ALERT_TEMPLATE')
     wait('quiet', lambda a: not a['on_screen'] and not a['queued'])
+
+    def style():
+        return ctl('social')['social']['chat']['sources'][0]
+    ctl('test_social_event', event='gift')
+    wait('animating', lambda a: a['on_screen'])
+    check('a style chosen during an animation waits', ctl('set_chat_style', source_id=chat, style='panel')['result'] == dict(pending=True)
+          and style()['pending_style'] == 'panel' and style()['style'] == 'cards')
+    end = time.monotonic() + 3
+    while style()['pending_style']:
+        assert time.monotonic() < end, style()
+        time.sleep(.05)
+    done = wait('gift with a style change', lambda a: a['raised'] == 6)
+    check('it is applied and the alert is not disturbed', style()['style'] == 'panel' and done['last_failure'] is None)
 
     for _ in range(60):
         ctl('test_social_event', event='chat')
@@ -135,9 +149,9 @@ def contracts():
     ctl('activate_social_alerts', source_id=source)
     check("a person's deck is kept", deck_state()['deck']['id'] == 'mine')
     ctl('test_social_event', event='gift')
-    wait('alert on their session', lambda a: a['on_screen'] or a['raised'] == 6)
+    wait('alert on their session', lambda a: a['on_screen'] or a['raised'] == 7)
     ctl('deactivate_social_alerts', expect=False)      # A job is running.
-    wait('sixth', lambda a: a['raised'] == 6 and not a['on_screen'])
+    wait('seventh', lambda a: a['raised'] == 7 and not a['on_screen'])
     ctl('deactivate_social_alerts')
     check('their deck stays after ours leaves', deck_state()['deck']['id'] == 'mine')
 
@@ -150,6 +164,31 @@ def contracts():
     ctl('save_project')
 
 
+def remembered():
+    """Three starts: active, still active, and forgotten once deactivated."""
+    global owner
+    ctl('load_project')
+    source = alerts()['sources'][0]['source_id']
+    ctl('activate_social_alerts', source_id=source)
+    owner.stop()
+    owner = Owner('second')
+    before = alerts()
+    check('before the project opens nothing is active', not before['active'] and before['resume_source_id'] == source)
+    ctl('load_project')
+    wait('active again', lambda a: a['active'] and a['source_id'] == source and a['resume_source_id'] is None, 5)
+    raised = alerts()['raised']
+    ctl('test_social_event', event='follow')
+    wait('alert after a restart', lambda a: a['raised'] == raised + 1)
+    check('alerts return and work after a restart', alerts()['last_failure'] is None)
+    wait('idle', lambda a: not a['on_screen'])
+    ctl('deactivate_social_alerts')
+    owner.stop()
+    owner = Owner('third')
+    ctl('load_project')
+    time.sleep(.5)
+    check('a deactivation is remembered too', not alerts()['active'] and alerts()['resume_source_id'] is None)
+
+
 owner = None
 project = DATA / 'project.json'
 saved = project.read_bytes() if project.exists() else None
@@ -159,6 +198,9 @@ try:
     shutil.copy2(ROOT / 'target/debug/motive', EXE)
     owner = Owner('contracts')
     contracts()
+    owner.stop()
+    owner = Owner('first')
+    remembered()
     ctl('configure_social', connect=True, show_simulated=False, hide_commands=True)
     owner.stop()
     for name, view in (('panel', '1'), ('panel-bits', 'bits')):

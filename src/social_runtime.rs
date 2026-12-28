@@ -81,13 +81,19 @@ impl Production {
         let social = &self.social;
         let source = self.social_alert_source();
         let now = now_ms();
+        // A restored Live Deck may hold our rules without being armed yet.
+        let blocked = social.blocked.clone().or_else(|| {
+            let error = self.show_control_gate().err()?;
+            let ours = source.is_some() || social.resume.is_some();
+            (ours && error.code == "SHOW_CONTROL_DISARMED").then_some(error.code)
+        });
         let chats: Vec<_> = self
             .graph()
             .sources
             .iter()
             .filter_map(|s| match &s.overlay {
                 Some(Definition::Chat { chat }) => {
-                    Some(json!({"source_id":s.id,"name":s.name,"style":chat.style,
+                    Some(json!({"source_id":s.id,"name":s.name,"style":chat.style,"pending_style":social.styles.get(&s.id),
                     "available":social.visible(chat.max_messages, chat.lifetime_seconds, now).len(),
                     "on_screen":self.engine.chat_shown(&s.id)}))
                 }
@@ -119,9 +125,9 @@ impl Production {
                 "alerts_inactive":social.counters.inactive},
             "chat":{"sources":chats},
             "alerts":{"active":source.is_some(),"source_id":source,"sources":alert_sources,"kinds":kinds,
-                "changes_pending":social.rules_pending,
+                "changes_pending":social.rules_pending,"resume_source_id":social.resume,
                 "queued":social.queue.len(),"on_screen":social.queue.running.is_some(),
-                "waiting_for":social.blocked,"waiting_message":social.blocked.as_deref().map(explain),
+                "waiting_for":blocked,"waiting_message":blocked.as_deref().map(explain),
                 "raised":social.queue.raised,"filtered":social.queue.filtered,
                 "dropped":{"queue_full":social.queue.overflowed,"too_late":social.queue.expired,"failed":social.queue.failed},
                 "last_failure":social.last_failure}})
@@ -149,8 +155,72 @@ impl Production {
                 let _ = self.receive_social(event, false, now);
             }
         }
+        self.apply_waiting_styles();
+        self.resume_alerts();
         self.push_chat(now);
         self.pump_alerts();
+    }
+    /// An animation or a running alert job would refuse or be disturbed.
+    fn style_must_wait(&self) -> bool {
+        self.scene_quiescent().is_err() || self.social.queue.running.is_some()
+    }
+    fn set_chat_style(&mut self, source_id: String, style: chat::ChatStyle) -> anyhow::Result<()> {
+        let chat = self
+            .graph()
+            .sources
+            .iter()
+            .find(|s| s.id == source_id)
+            .and_then(|s| match &s.overlay {
+                Some(Definition::Chat { chat }) => Some(chat.restyled(style)),
+                _ => None,
+            })
+            .ok_or_else(|| anyhow::anyhow!("CHAT_SOURCE_INVALID"))?;
+        self.update_overlay_definition(source_id, Definition::Chat { chat })
+    }
+    fn apply_waiting_styles(&mut self) {
+        if self.social.styles.is_empty() || self.style_must_wait() {
+            return;
+        }
+        for (source_id, style) in std::mem::take(&mut self.social.styles) {
+            // Its box was already valid: this fails only if the source is gone.
+            let _ = self.set_chat_style(source_id, style);
+        }
+    }
+    pub(super) fn social_resume_alerts(&mut self) {
+        self.social.resume = self.social.settings.alerts_source.clone();
+    }
+    /// Restores the person's activation once its source exists. It never arms
+    /// a Live Deck configuration for them: that waits until they do.
+    fn resume_alerts(&mut self) {
+        let Some(source_id) = self.social.resume.clone() else {
+            return;
+        };
+        if self.social_alert_source().is_some() {
+            self.social.resume = None;
+            return;
+        }
+        let waits = self.show_control_parts().is_some() && self.show_control_gate().is_err();
+        if waits || !self.is_alert_source(&source_id) || self.scene_quiescent().is_err() {
+            return;
+        }
+        match self.install_social_rules(&source_id) {
+            Err(error) if error.to_string().starts_with("SHOW_CONTROL_BUSY") => {}
+            result => {
+                self.social.resume = None;
+                self.social.last_failure = result
+                    .err()
+                    .map(|e| e.to_string().split(':').next().unwrap_or("").into());
+            }
+        }
+    }
+    fn remember_alerts(&mut self, source_id: Option<String>) -> anyhow::Result<()> {
+        self.social.resume = None;
+        if self.social.settings.alerts_source != source_id {
+            let mut settings = self.social.settings.clone();
+            settings.alerts_source = source_id;
+            self.social.update(settings)?;
+        }
+        Ok(())
     }
     /// Whether the event was kept, for the reply to a test.
     fn receive_social(
@@ -388,17 +458,15 @@ impl Production {
                 );
             }
             SocialCommand::SetChatStyle { source_id, style } => {
-                let chat = self
-                    .graph()
-                    .sources
-                    .iter()
-                    .find(|s| s.id == source_id)
-                    .and_then(|s| match &s.overlay {
-                        Some(Definition::Chat { chat }) => Some(chat.restyled(style)),
-                        _ => None,
-                    })
-                    .ok_or_else(|| anyhow::anyhow!("CHAT_SOURCE_INVALID"))?;
-                self.update_overlay_definition(source_id, Definition::Chat { chat })?;
+                let known = self.graph().sources.iter().any(|s| {
+                    s.id == source_id && matches!(s.overlay, Some(Definition::Chat { .. }))
+                });
+                if known && self.style_must_wait() {
+                    self.social.styles.insert(source_id, style);
+                    return Ok(json!({"pending":true}));
+                }
+                self.social.styles.remove(&source_id);
+                self.set_chat_style(source_id, style)?;
             }
             SocialCommand::ClearSocialChat => {
                 self.social.messages.clear();
@@ -453,10 +521,13 @@ impl Production {
                 self.install_social_rules(&source_id)?;
                 self.social.rules_pending = false;
                 self.social.last_failure = None;
+                self.remember_alerts(Some(source_id))?;
             }
             SocialCommand::DeactivateSocialAlerts => {
                 // First the rules: a refusal must leave the queue as it was.
-                if let Some(parts) = self.show_control_parts() {
+                if self.social_alert_source().is_some()
+                    && let Some(parts) = self.show_control_parts()
+                {
                     let parts = alerts::merge(Some(parts), vec![], "");
                     if alerts::owns_deck(&parts.deck) && parts.config.rules.is_empty() {
                         self.close_show_control()
@@ -467,6 +538,7 @@ impl Production {
                 }
                 self.social.queue.clear();
                 self.social.rules_pending = false;
+                self.remember_alerts(None)?;
             }
             SocialCommand::TestSocialEvent { event } => {
                 let id = self.social.next_id;
@@ -500,7 +572,8 @@ impl Production {
         .and_then(|()| self.run_social(command));
         match result {
             Ok(result) => {
-                if !live {
+                // A waiting style changed nothing yet; it counts when applied.
+                if !live && result["pending"] != true {
                     self.bump_external_revision();
                     self.last_action = format!("{origin} · {label} · revisión {}", self.revision);
                 }

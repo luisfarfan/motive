@@ -132,8 +132,9 @@ static int output_slot_state(output_slot *s) {
     if(!atomic_load(&s->output_started))return s->network_output ? 3:4;
     return obs_output_active(s->output) ? 1:2;
 }
+int motive_replay_state(motive_engine *);
 int motive_output_state(motive_engine *e) {
-    int result=0;
+    int result=motive_replay_state(e);
     for(unsigned i=0;i<2;i++) {
         int state=output_slot_state(&e->outputs[i]);
         if(state==3)return 3;

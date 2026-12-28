@@ -404,7 +404,7 @@ impl Production {
             show_control_ledger: show_control::ledger::RevisionLedger::default(),
             engine: Engine::new()?,
             overlays: overlays::production::State::new(data_dir())?,
-            extras: studio_extras::State::default(),
+            extras: studio_extras::State::load(&data_dir()),
             audio_mixer: AudioStore::default(),
             observed_audio: None,
             profiles: ProfileStore::default(),
@@ -473,9 +473,9 @@ impl Production {
             "sources":self.source_health,"window_id":self.window_id,"output":legacy.map_or("multiple", |slot|slot.legacy_state()),
             "output_code":legacy.map(|slot|slot.failure.as_ref().and_then(|f|f.native_code).unwrap_or(0)),
             "transition_configuration":self.transition,"transition":self.engine.scene_state(),
-            "output_lifecycle":{"native_busy":outputs.busy(),"cancel_requested":OutputTarget::ALL.iter().any(|t|outputs.get(*t).cancel_requested && outputs.get(*t).native_busy),"cancel_deferred":OutputTarget::ALL.iter().any(|t|outputs.get(*t).cancel_deferred),"shutdown_pending":self.shutdown_pending,"shutdown_requested":self.shutdown_requested,"recordings_busy":self.recordings.busy()},
+            "output_lifecycle":{"native_busy":outputs.busy() || self.replay().busy(),"cancel_requested":OutputTarget::ALL.iter().any(|t|outputs.get(*t).cancel_requested && outputs.get(*t).native_busy),"cancel_deferred":OutputTarget::ALL.iter().any(|t|outputs.get(*t).cancel_deferred),"shutdown_pending":self.shutdown_pending,"shutdown_requested":self.shutdown_requested,"recordings_busy":self.recordings.busy()},
             "output_failure":legacy.and_then(|slot|slot.failure.as_ref()),"output_path":legacy.and_then(|slot|slot.path.as_ref()),
-            "output_contract_version":1,"outputs":outputs,
+            "output_contract_version":1,"outputs":self.outputs_status(&outputs),
             "last_action":self.last_action,"libobs":self.engine.version(),"width":self.engine.width,"height":self.engine.height,"fps":self.engine.fps,"video":self.video_status(),"stats":stats})
     }
 
@@ -1547,7 +1547,7 @@ impl Production {
             return json!({"ok":true,"pid":std::process::id(),"capabilities":video::capabilities(),"video":self.video_status()});
         }
         if matches!(command, Command::Outputs) {
-            return json!({"ok":true,"pid":std::process::id(),"revision":self.revision,"output_contract_version":1,"outputs":self.output_snapshot()});
+            return json!({"ok":true,"pid":std::process::id(),"revision":self.revision,"output_contract_version":1,"outputs":self.outputs_status(&self.output_snapshot())});
         }
         if matches!(command, Command::Recordings) {
             return json!({"ok":true,"pid":std::process::id(),"revision":self.revision,"recordings":self.recordings_snapshot()});
@@ -1719,7 +1719,10 @@ impl Production {
                 Command::StopOutputTarget { target } => self.stop_target(target, false)?,
                 Command::CancelOutputTarget { target } => self.stop_target(target, true)?,
                 Command::RecoverOutputTarget { target } => self.recover_target(target)?,
-                Command::CancelAllOutputs => self.cancel_all_outputs(),
+                Command::CancelAllOutputs => {
+                    self.cancel_all_outputs();
+                    self.stop_replay();
+                }
                 Command::RecoverOutput => {
                     self.idle()?;
                     if let Some(target) = self.output_snapshot().legacy_recovery_target()? {
@@ -1862,9 +1865,11 @@ impl Production {
                     self.engine
                         .cancel_scene(self.engine.scene_state().operation_id)?;
                     self.cancel_all_outputs();
+                    self.stop_replay();
                     // Let the owner keep polling an import before dropping its
                     // worker; State::drop must not join a live job on the UI thread.
                     if !self.output_snapshot().busy()
+                        && !self.replay().busy()
                         && !self.overlays.busy()
                         && !self.recordings.busy()
                         && !self.destination_credential_busy()
@@ -1953,7 +1958,7 @@ impl Production {
                 response["revision"] = json!(self.revision);
                 response["transition"] = json!(self.engine.scene_state());
                 response["audio_mixer"] = self.audio_mixer_status();
-                response["outputs"] = json!(self.output_snapshot());
+                response["outputs"] = self.outputs_status(&self.output_snapshot());
                 response
             }
         }

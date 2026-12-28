@@ -99,6 +99,24 @@ impl Production {
         self.extras.studio.pending = Some((self.engine.scene_state().operation_id, from));
         Ok(())
     }
+    pub(super) fn snapshot_preview(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.extras.studio.enabled, "STUDIO_MODE_DISABLED");
+        let mut frame = self
+            .engine
+            .studio_preview_if_new(0)
+            .ok_or_else(|| anyhow::anyhow!("PREVIEW_NOT_READY"))?;
+        for pixel in frame.pixels.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        image::save_buffer(
+            crate::paths::diagnostic_dir().join("studio-preview.png"),
+            &frame.pixels,
+            frame.width,
+            frame.height,
+            image::ColorType::Rgba8,
+        )?;
+        Ok(())
+    }
     /// A new scene is prepared off Program while studio mode is on.
     pub(in crate::core) fn stage_new_scene(&mut self, id: &str) -> bool {
         if self.extras.studio.enabled {

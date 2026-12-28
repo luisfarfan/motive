@@ -238,7 +238,8 @@ impl Studio {
                                                     OverlayCommand::InstantiateOverlayPreset {
                                                         scene_id: v
                                                             .production
-                                                            .editing_scene().to_owned(),
+                                                            .editing_scene()
+                                                            .to_owned(),
                                                         preset: preset_kind,
                                                         parameters,
                                                     },

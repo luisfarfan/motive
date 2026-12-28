@@ -252,6 +252,7 @@ mod outputs;
 #[cfg(feature = "ui-profiler")]
 mod profiling;
 mod recordings;
+mod replay;
 mod show_control;
 mod studio_mode;
 

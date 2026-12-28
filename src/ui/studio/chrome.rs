@@ -175,6 +175,7 @@ impl Studio {
                     .child(self.panel_button(Panel::Agent, "MCP", IconName::Circle, cx))
                     .child(self.output_control(status, OutputTarget::Recording, true, cx))
                     .child(self.output_control(status, OutputTarget::Streaming, true, cx))
+                    .children(self.replay_save_control(status, cx))
                     .child(self.panel_button(Panel::Output, "Salidas", IconName::ChevronDown, cx)),
             )
     }

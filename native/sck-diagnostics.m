@@ -10,11 +10,43 @@
 static id age_ms(uint64_t now, uint64_t then) {
     return then && now >= then ? @((now-then)/1000000.0) : [NSNull null];
 }
+/* Largest alpha (0..255) found on a grid of one pixel every `step` in each
+ * direction, stopping at the first clearly painted one. -1 when unreadable. */
+#define PICTURE_PAINTED_ALPHA 8
+static int picture_alpha(CVPixelBufferRef buffer,size_t step) {
+    OSType format=CVPixelBufferGetPixelFormatType(buffer);
+    bool half=format==kCVPixelFormatType_64RGBAHalf;
+    if(!half && format!=kCVPixelFormatType_32BGRA)return -1;
+    if(CVPixelBufferLockBaseAddress(buffer,kCVPixelBufferLock_ReadOnly)!=kCVReturnSuccess)return -1;
+    const uint8_t *base=CVPixelBufferGetBaseAddress(buffer);
+    size_t stride=CVPixelBufferGetBytesPerRow(buffer),w=CVPixelBufferGetWidth(buffer),h=CVPixelBufferGetHeight(buffer);
+    int best=base ? 0:-1;
+    for(size_t y=0;base && y<h && best<=PICTURE_PAINTED_ALPHA;y+=step)
+        for(size_t x=0;x<w && best<=PICTURE_PAINTED_ALPHA;x+=step) {
+            int alpha=half ? (int)(((const __fp16 *)(base+y*stride))[x*4+3]*255.0f+0.5f):base[y*stride+x*4+3];
+            if(alpha>best)best=alpha;
+        }
+    CVPixelBufferUnlockBaseAddress(buffer,kCVPixelBufferLock_ReadOnly);
+    return best;
+}
+static void observe_picture(motive_sck_diagnostics *d,CVPixelBufferRef buffer,uint64_t now) {
+    uint64_t checked=atomic_load(&d->picture_checked_ns);
+    if(checked && now-checked<250000000ULL)return;
+    atomic_store(&d->picture_checked_ns,now);
+    // A painted window ends at the first pixels. Only an apparently empty one
+    // is read again on a finer grid, so small content is not called missing.
+    int alpha=picture_alpha(buffer,16);
+    if(alpha>=0 && alpha<=PICTURE_PAINTED_ALPHA)alpha=picture_alpha(buffer,2);
+    int picture=alpha<0 ? -1:alpha>PICTURE_PAINTED_ALPHA;
+    if(picture)atomic_store(&d->picture_empty_since_ns,0);
+    else if(!atomic_load(&d->picture_empty_since_ns))atomic_store(&d->picture_empty_since_ns,now);
+    atomic_store(&d->picture_max_alpha,alpha);atomic_store(&d->picture,picture);
+}
 static void diagnostics_query(void *data, calldata_t *params) {
     motive_sck_diagnostics *d=data;
     uint64_t now=os_gettime_ns(), surfaces=atomic_load(&d->surfaces);
     uint64_t first=atomic_load(&d->first_surface_ns), last=atomic_load(&d->last_surface_ns);
-    int status=atomic_load(&d->status),phase=atomic_load(&d->phase);
+    int status=atomic_load(&d->status),phase=atomic_load(&d->phase),picture=atomic_load(&d->picture);
     NSArray *statuses=@[@"complete",@"idle",@"blank",@"suspended",@"started",@"stopped"];
     NSArray *phases=@[@"created",@"starting",@"running",@"stopping",@"failed"];
     NSMutableDictionary *counts=[NSMutableDictionary dictionary];
@@ -54,6 +86,10 @@ static void diagnostics_query(void *data, calldata_t *params) {
         @"errors":@(atomic_load(&d->errors)),
         @"last_error_code":@(atomic_load(&d->last_error_code)),
         @"last_error_ns":@(atomic_load(&d->last_error_ns)),
+        // Whether anything is painted, never whether the content is fresh.
+        @"picture":picture<0 ? @"unobserved":picture ? @"painted":@"empty",
+        @"picture_empty_ms":picture ? [NSNull null]:age_ms(now,atomic_load(&d->picture_empty_since_ns)),
+        @"picture_max_alpha":picture ? [NSNull null]:@(atomic_load(&d->picture_max_alpha)),
         @"pixels_verified":@NO,@"snapshot_atomic":@NO
     };
     NSData *json=[NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nil];
@@ -71,9 +107,10 @@ void motive_sck_diagnostics_init(motive_sck_diagnostics *d) {
     INIT(errors);INIT(last_error_ns);INIT(last_error_code);INIT(surface_id);INIT(presented_surface_id);
     INIT(phase);
     INIT(status_changed_ns);INIT(status_changes);
-    INIT(user_stopped);
+    INIT(user_stopped);INIT(picture_checked_ns);INIT(picture_empty_since_ns);
 #undef INIT
     atomic_init(&d->last_pts_ns,-1);atomic_init(&d->presented_pts_ns,-1);atomic_init(&d->status,-1);
+    atomic_init(&d->picture,-1);atomic_init(&d->picture_max_alpha,-1);
     for(unsigned i=0;i<6;i++) {
         atomic_init(&d->statuses[i],0);
         atomic_init(&d->status_last_seen_ns[i],0);
@@ -126,6 +163,7 @@ void motive_sck_diagnostics_sample(motive_sck_diagnostics *d,CMSampleBufferRef s
     uint64_t count=atomic_fetch_add(&d->surfaces,1);
     if(!count)atomic_store(&d->first_surface_ns,now);
     atomic_store(&d->surface_id,IOSurfaceGetID(surface));atomic_store(&d->last_surface_ns,now);
+    observe_picture(d,buffer,now);
 }
 void motive_sck_diagnostics_present(motive_sck_diagnostics *d,IOSurfaceRef surface) {
     if(!surface)return;

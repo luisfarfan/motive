@@ -59,6 +59,7 @@ impl Studio {
                             "CAPTURE_SUSPENDED" => "Captura suspendida",
                             "CAPTURE_STOPPED" => "Captura detenida",
                             "CAPTURE_BLANK" => "Pantalla sin imagen",
+                            "CAPTURE_PICTURE_EMPTY" => "Ventana sin imagen",
                             "NO_RECENT_CAPTURE_BUFFER" => "Sin buffers recientes",
                             _ => detail,
                         }

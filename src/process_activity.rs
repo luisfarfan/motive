@@ -24,8 +24,8 @@ pub enum ProcessActivity {
     /// A capture is live on stage. Not throttled; the Mac may still sleep
     /// when idle.
     Capture,
-    /// A recording, a stream or the replay buffer is running. Not throttled,
-    /// and the Mac does not sleep when idle.
+    /// A recording, a stream to one or several destinations, or the replay
+    /// buffer is running. Not throttled, and the Mac does not sleep when idle.
     Output,
 }
 
@@ -62,7 +62,7 @@ impl Production {
     /// have been observed. The native side is only told about a change.
     pub(super) fn note_process_activity(&mut self) {
         let activity = ProcessActivity::of(
-            self.outputs.busy() || self.replay().busy(),
+            self.outputs.busy() || self.replay().busy() || self.multistream_busy(),
             &self.source_health,
         );
         if activity != self.process_activity {

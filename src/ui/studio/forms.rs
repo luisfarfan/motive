@@ -2,6 +2,7 @@
 use super::*;
 use crate::core::{
     RecordingEncoder,
+    formats::{Container, VideoCodec},
     output::{LocalEndpoint, OutputProfile, ProfileStore, RateControl, Transport},
 };
 use gpui_kit::component::{
@@ -21,6 +22,8 @@ pub(super) struct Forms {
     pub credential: Entity<InputState>,
     pub encoder: RecordingEncoder,
     pub reorder: bool,
+    pub video_codec: VideoCodec,
+    pub container: Container,
     pub transport: Transport,
     pub profiles: Vec<OutputProfile>, // read-only query snapshot, never authoritative
     pub revision: u64,
@@ -39,6 +42,8 @@ impl Forms {
             credential: input(),
             encoder: RecordingEncoder::Auto,
             reorder: false,
+            video_codec: VideoCodec::H264,
+            container: Container::Mkv,
             transport: Transport::Rtmp,
             profiles: vec![],
             revision: 0,
@@ -52,7 +57,15 @@ impl Forms {
             rate_control: RateControl::Cbr,
             keyframe_seconds: integer(&self.keyframes.read(cx).value())?,
             frame_reordering: self.reorder,
+            video_codec: self.video_codec,
+            container: self.container,
         };
+        if !p.video_codec.accepts(p.encoder) {
+            return Err("Ese codec no está disponible con el encoder elegido: usa Auto");
+        }
+        if !p.container.accepts(p.video_codec) {
+            return Err("MOV no admite AV1: elige MKV o MP4");
+        }
         p.validate()
             .map_err(|_| "Perfil inválido: ID a-z/0-9/-/_, bitrate 250–20000, keyframes 1–10 s")?;
         Ok(p)
@@ -99,6 +112,8 @@ impl Studio {
         }
         self.forms.encoder = p.encoder;
         self.forms.reorder = p.frame_reordering;
+        self.forms.video_codec = p.video_codec;
+        self.forms.container = p.container;
         self.forms.revision = self.production.revision;
     }
     pub(super) fn prepare_forms(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -136,12 +151,9 @@ impl Studio {
         ] {
             field.update(cx, |s, cx| s.set_value(value, w, cx));
         }
-        self.forms.transport = if state["output_configuration"]["endpoint"]["transport"] == "rtmps"
-        {
-            Transport::Rtmps
-        } else {
-            Transport::Rtmp
-        };
+        self.forms.transport =
+            serde_json::from_value(state["output_configuration"]["endpoint"]["transport"].clone())
+                .unwrap_or(Transport::Rtmp);
         let profile = serde_json::from_value(state["output_configuration"]["recording"].clone())
             .unwrap_or_default();
         let color = self
@@ -236,7 +248,7 @@ impl Studio {
             Command::StopOutputTarget { target } | Command::CancelOutputTarget { target } => {
                 match target {
                     crate::core::output::OutputTarget::Recording =>
-                        "Finalizar solo la grabación MKV. La transmisión continúa si está activa.",
+                        "Finalizar solo la grabación. La transmisión continúa si está activa.",
                     crate::core::output::OutputTarget::Streaming =>
                         "Finalizar solo la transmisión. La grabación continúa si está activa.",
                 }.into()

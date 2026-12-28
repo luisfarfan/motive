@@ -14,12 +14,19 @@ static void discover_encoders(motive_engine *e) {
     const char *id=NULL;
     for (size_t i=0;obs_enum_encoder_types(i,&id);i++) {
         const char *codec=obs_get_encoder_codec(id);
-        if (obs_get_encoder_type(id)!=OBS_ENCODER_VIDEO || !codec || strcmp(codec,"h264")) continue;
+        if (obs_get_encoder_type(id)!=OBS_ENCODER_VIDEO || !codec) continue;
+        bool h264=!strcmp(codec,"h264"),hevc=!strcmp(codec,"hevc"),av1=!strcmp(codec,"av1");
+        if (!h264 && !hevc && !av1) continue;
         bool hw=[hardware[@(id)] boolValue];
-        bool supported=hw || !strcmp(id,"obs_x264");
+        bool software_av1=!strcmp(id,"ffmpeg_svt_av1") || !strcmp(id,"ffmpeg_aom_av1");
+        bool supported=hw || !strcmp(id,"obs_x264") || software_av1;
         [items addObject:@{@"id":@(id),@"name":@(obs_encoder_get_display_name(id)),
             @"codec":@(codec),@"hardware":@(hw),@"selectable":@(supported)}];
-        if (hw && (!e->vt_h264_id[0] || strcmp(id,e->vt_h264_id)<0))
+        if (hw && hevc && (!e->vt_hevc_id[0] || strcmp(id,e->vt_hevc_id)<0))
+            snprintf(e->vt_hevc_id,sizeof(e->vt_hevc_id),"%s",id);
+        if (software_av1 && (!e->av1_id[0] || !strcmp(id,"ffmpeg_svt_av1")))
+            snprintf(e->av1_id,sizeof(e->av1_id),"%s",id);
+        if (hw && h264 && (!e->vt_h264_id[0] || strcmp(id,e->vt_h264_id)<0))
             snprintf(e->vt_h264_id,sizeof(e->vt_h264_id),"%s",id);
     }
     if (apple_list) CFRelease(apple_list);
@@ -37,6 +44,7 @@ char *motive_encoding_info(motive_engine *e) {
         @"native_logs_suppressed":@(atomic_load(&protect_obs_logs)),
         @"videotoolbox_id":e->vt_h264_id[0] ? @(e->vt_h264_id):[NSNull null],
         @"unavailable_reason":e->vt_unavailable_reason[0] ? @(e->vt_unavailable_reason):[NSNull null],
+        @"formats":output_formats_available(e),
         @"selected_id":s->selected_encoder[0] ? @(s->selected_encoder):[NSNull null],
         @"selected_hardware":@(s->selected_hardware),
         @"fallback_reason":s->fallback_reason[0] ? @(s->fallback_reason):[NSNull null]};
@@ -53,7 +61,7 @@ uint32_t motive_video_skipped_frames(void) { return video_output_get_skipped_fra
  * flags argument is ignored; unattached audio encoders are skipped. This makes
  * auto fallback specific to video initialization, before a mux helper starts.
  * A disk/mux/audio error must never silently retry or overwrite a partial file. */
-static bool prepare_encoded_video(motive_engine *e,output_slot *s,const char *path,const char *id,obs_data_t *profile,bool stream,const char *credential,const char *binding) {
+static bool prepare_encoded_video(motive_engine *e,output_slot *s,const char *path,const char *id,obs_data_t *profile,const output_format *format,bool stream,const char *credential,const char *binding) {
     /* Encoder initialization also overlaps the live OBS render clock. Acquire
      * before it starts; release_output closes this scope on every failure and
      * an automatic fallback enters here again with a fresh activity. */
@@ -64,19 +72,20 @@ static bool prepare_encoded_video(motive_engine *e,output_slot *s,const char *pa
         obs_data_set_int(settings,"max_shutdown_time_sec",3);
         obs_data_set_bool(settings,"dyn_bitrate",false);
     }
-    s->output=obs_output_create(stream ? "rtmp_output":"ffmpeg_muxer",stream ? "Local RTMP":"Local recording",settings,NULL);
+    s->output=obs_output_create(format->output_id,stream ? "Motive stream":"Local recording",settings,NULL);
+    s->rtmp_output=format->rtmp;
     obs_data_release(settings);
     if (!s->output) {snprintf(e->error,sizeof(e->error),"OUTPUT_UNAVAILABLE");return false;}
     if (stream) {
         calldata_t state;calldata_init(&state);
-        bool supported=proc_handler_call(obs_output_get_proc_handler(s->output),"get_thread_state",&state);
+        bool supported=!format->rtmp || proc_handler_call(obs_output_get_proc_handler(s->output),"get_thread_state",&state);
         calldata_free(&state);
         if (!supported) {snprintf(e->error,sizeof(e->error),"RTMP_LIFECYCLE_UNAVAILABLE");return false;}
         obs_data_t *service=obs_data_create();
         obs_data_set_string(service,"server",path);
         obs_data_set_string(service,"credential_ref",credential ?: "");
         if(binding)obs_data_set_string(service,"destination_binding",binding);
-        s->service=obs_service_create(binding ? "motive_approved_service":"motive_local_service",binding ? "Approved RTMPS destination":"Local receiver",service,NULL);
+        s->service=obs_service_create(binding ? "motive_approved_service":"motive_local_service",binding ? "Approved destination":"Local receiver",service,NULL);
         obs_data_release(service);
         if (!s->service) {snprintf(e->error,sizeof(e->error),"SERVICE_UNAVAILABLE");return false;}
         obs_output_set_service(s->output,s->service);
@@ -85,13 +94,14 @@ static bool prepare_encoded_video(motive_engine *e,output_slot *s,const char *pa
     obs_data_t *v=obs_encoder_defaults(id);
     if (!v) v=obs_data_create();
     obs_data_set_int(v,"bitrate",obs_data_get_int(profile,"bitrate_kbps"));obs_data_set_string(v,"rate_control","CBR");
-    obs_data_set_int(v,"keyint_sec",obs_data_get_int(profile,"keyframe_seconds"));obs_data_set_string(v,"profile","high");
+    obs_data_set_int(v,"keyint_sec",obs_data_get_int(profile,"keyframe_seconds"));obs_data_set_string(v,"profile",!strcmp(format->codec,"hevc") ? "main":"high");
     bool reorder=obs_data_get_bool(profile,"frame_reordering");
     if (!strcmp(id,"obs_x264")) {
         obs_data_set_string(v,"preset","veryfast");
         if (!reorder) obs_data_set_int(v,"bf",0);
-    } else obs_data_set_bool(v,"bframes",reorder);
-    s->video_encoder=obs_video_encoder_create(id,"Motive H264",v,NULL);
+    } else if (!strcmp(format->codec,"av1")) obs_data_set_int(v,"preset",10); /* fastest realtime */
+    else obs_data_set_bool(v,"bframes",reorder);
+    s->video_encoder=obs_video_encoder_create(id,"Motive video",v,NULL);
     obs_data_release(v);
     if (!s->video_encoder) {snprintf(e->error,sizeof(e->error),"VIDEO_ENCODER_UNAVAILABLE");return false;}
     obs_encoder_set_video(s->video_encoder,obs_get_video());
@@ -104,7 +114,7 @@ static bool prepare_encoded_video(motive_engine *e,output_slot *s,const char *pa
     return true;
 }
 
-static bool start_encoded(motive_engine *e,output_slot *s,const char *path,obs_data_t *profile,bool stream,const char *credential,const char *binding) {
+static bool start_encoded(motive_engine *e,output_slot *s,const char *path,obs_data_t *profile,const output_format *format,bool stream,const char *credential,const char *binding) {
     const char *policy=obs_data_get_string(profile,"encoder");
     bool automatic=!strcmp(policy,"auto");
     bool use_vt=strcmp(policy,"x264") && e->vt_h264_id[0];
@@ -115,16 +125,26 @@ static bool start_encoded(motive_engine *e,output_slot *s,const char *path,obs_d
     if (automatic && !use_vt)
         snprintf(s->fallback_reason,sizeof(s->fallback_reason),"%s",e->vt_unavailable_reason);
     const char *id=use_vt ? e->vt_h264_id:"obs_x264";
-    bool ready=prepare_encoded_video(e,s,path,id,profile,stream,credential,binding);
-    if (!ready && automatic && use_vt && strncmp(e->error,"VIDEO_ENCODER_",14)==0) {
+    /* HEVC and AV1 have one encoder each here. Changing the codec behind the
+     * owner's back would not be a fallback, so these fail explicitly instead. */
+    bool h264=!strcmp(format->codec,"h264");
+    if (!h264) {
+        use_vt=!strcmp(format->codec,"hevc");id=use_vt ? e->vt_hevc_id:e->av1_id;
+        s->fallback_reason[0]=0;
+        if (!*id) {
+            snprintf(e->error,sizeof(e->error),"ENCODER_UNAVAILABLE: %s",format->codec);return false;
+        }
+    }
+    bool ready=prepare_encoded_video(e,s,path,id,profile,format,stream,credential,binding);
+    if (!ready && h264 && automatic && use_vt && strncmp(e->error,"VIDEO_ENCODER_",14)==0) {
         snprintf(s->fallback_reason,sizeof(s->fallback_reason),"VIDEOTOOLBOX_INITIALIZATION_FAILED");
         release_output_slot(s);
         e->error[0]=0;use_vt=false;id="obs_x264";
-        ready=prepare_encoded_video(e,s,path,id,profile,stream,credential,binding);
+        ready=prepare_encoded_video(e,s,path,id,profile,format,stream,credential,binding);
     }
     if (!ready) {release_output_slot(s);return false;}
     obs_data_t *a=obs_data_create();obs_data_set_int(a,"bitrate",160);
-    s->audio_encoder=obs_audio_encoder_create("ffmpeg_aac","AAC",a,0,NULL);obs_data_release(a);
+    s->audio_encoder=obs_audio_encoder_create(format->audio_id,"Motive audio",a,0,NULL);obs_data_release(a);
     if (!s->audio_encoder) {snprintf(e->error,sizeof(e->error),"AUDIO_ENCODER_UNAVAILABLE");release_output_slot(s);return false;}
     obs_encoder_set_audio(s->audio_encoder,obs_get_audio());
     obs_output_set_audio_encoder(s->output,s->audio_encoder,0);
@@ -151,6 +171,11 @@ static bool start_profile(motive_engine *e,output_slot *s,const char *path,const
     bool valid=p && bitrate>=250 && bitrate<=20000 && keyint>=1 && keyint<=10 &&
         !strcmp(obs_data_get_string(p,"rate_control"),"cbr") &&
         (!strcmp(encoder,"auto") || !strcmp(encoder,"videotoolbox") || !strcmp(encoder,"x264"));
+    output_format format;
+    valid=valid && output_format_parse(p,stream,&format);
     if (!valid) {obs_data_release(p);snprintf(e->error,sizeof(e->error),"INVALID_PROFILE");return false;}
-    bool ok=start_encoded(e,s,path,p,stream,credential,binding);obs_data_release(p);return ok;
+    if (!obs_get_output_flags(format.output_id)) {
+        obs_data_release(p);snprintf(e->error,sizeof(e->error),stream ? "SERVICE_UNAVAILABLE":"OUTPUT_UNAVAILABLE");return false;
+    }
+    bool ok=start_encoded(e,s,path,p,&format,stream,credential,binding);obs_data_release(p);return ok;
 }

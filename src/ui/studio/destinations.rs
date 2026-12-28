@@ -18,6 +18,7 @@ pub(super) struct DestinationsUi {
     host: Entity<InputState>,
     port: Entity<InputState>,
     application: Entity<InputState>,
+    protocol: DestinationProtocol,
     editing: Option<DestinationSpec>,
     revision: u64,
 }
@@ -30,6 +31,7 @@ impl DestinationsUi {
             host: input(),
             port: input(),
             application: input(),
+            protocol: DestinationProtocol::Rtmps,
             editing: None,
             revision: 0,
         }
@@ -38,7 +40,7 @@ impl DestinationsUi {
         let mut spec = DestinationSpec {
             id: self.id.read(cx).value().to_string(),
             name: self.name.read(cx).value().to_string(),
-            protocol: DestinationProtocol::Rtmps,
+            protocol: self.protocol,
             host: self.host.read(cx).value().to_string().try_into()?,
             port: u16::try_from(
                 forms::integer(&self.port.read(cx).value())
@@ -60,13 +62,37 @@ impl DestinationsUi {
 
 fn describe(spec: &DestinationSpec) -> String {
     format!(
-        "{}\nID: {}\nRTMPS · {}:{}\nAplicación: {}",
+        "{}\nID: {}\n{} · {}:{}\nAplicación: {}",
         spec.name,
         spec.id,
+        spec.protocol.transport().label(),
         spec.host.as_str(),
         spec.port,
         spec.application.as_str()
     )
+}
+
+/// What each protocol does with the form's application and Keychain secret.
+fn protocol_help(protocol: DestinationProtocol) -> &'static str {
+    match protocol {
+        DestinationProtocol::Rtmps => {
+            "RTMPS: la clave de Keychain es la clave de transmisión del servicio."
+        }
+        DestinationProtocol::Srt => {
+            "SRT: Motive llama a un listener. La aplicación, sin la primera barra, viaja como stream ID sin cifrar. La clave de Keychain es la frase de cifrado AES, de 10 a 79 caracteres, y nunca se envía."
+        }
+        DestinationProtocol::Whip => {
+            "WHIP: siempre HTTPS, video H.264 y audio Opus. La clave de Keychain es el token de acceso."
+        }
+    }
+}
+fn security_note(protocol: DestinationProtocol) -> &'static str {
+    match protocol {
+        DestinationProtocol::Srt => {
+            "SRT cifra los medios con la frase guardada, pero no verifica un certificado del receptor"
+        }
+        _ => "TLS verifica el certificado",
+    }
 }
 
 fn validation_caption(value: &str) -> &'static str {
@@ -148,6 +174,9 @@ impl Studio {
         ] {
             input.update(cx, |state, cx| state.set_value(value, window, cx));
         }
+        self.destinations_ui.protocol = spec
+            .as_ref()
+            .map_or(DestinationProtocol::Rtmps, |s| s.protocol);
         self.destinations_ui.editing = spec;
         self.destinations_ui.revision = self.production.revision;
         cx.notify();
@@ -159,7 +188,7 @@ impl Studio {
         let disabled = self.destinations_disabled();
         let stale = self.destinations_ui.revision != self.production.revision;
         let mut body = col().gap(px(10.))
-            .child(label("Destinos RTMPS aprobados", p.ink))
+            .child(label("Destinos aprobados", p.ink))
             .child(label("Guarda los datos del servidor, asocia la clave en el asistente seguro y revisa el destino. Cada emisión necesita confirmación local.", p.secondary))
             .child(quiet("destination-local-mode", "Usar receptor local de prueba")
                 .disabled(disabled).on_click(cx.listener(|view, _, _, cx| {
@@ -279,7 +308,7 @@ impl Studio {
                     .child(quiet(("preflight-destination", index), "Comprobar").disabled(disabled || !approved).accessibility_label(format!("Comprobar destino {}", spec.name))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             let result = view.production.preflight_destination(&preflight).map(|_| ());
-                            view.destination_result(result, "Configuración y acceso a Keychain preparados. La conexión TLS y la entrega de medios no se han probado.", cx);
+                            view.destination_result(result, "Configuración y acceso a Keychain preparados. La conexión y la entrega de medios no se han probado.", cx);
                         })))
                     .child(quiet(("remove-destination", index), "Eliminar…").disabled(disabled).accessibility_label(format!("Eliminar destino {}", spec.name))
                         .on_click(cx.listener(move |view, _, window, cx| {
@@ -293,10 +322,22 @@ impl Studio {
             .on_click(cx.listener(|view, _, window, cx| view.prepare_destination_draft(None, window, cx))))
             .child(forms::field("ID estable (a-z, 0-9, -, _)", &self.destinations_ui.id, p))
             .child(forms::field("Nombre visible", &self.destinations_ui.name, p))
-            .child(forms::field("Host (sin rtmps:// ni clave)", &self.destinations_ui.host, p))
-            .child(forms::field("Puerto RTMPS (1–65535)", &self.destinations_ui.port, p))
+            .child(label("Protocolo", p.secondary))
+            .child(row().children(DestinationProtocol::ALL.map(|protocol| {
+                let name = protocol.transport().label();
+                quiet(SharedString::from(format!("destination-{name}")), name)
+                    .selected(self.destinations_ui.protocol == protocol)
+                    .disabled(disabled)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.destinations_ui.protocol = protocol;
+                        cx.notify();
+                    }))
+            })))
+            .child(label(protocol_help(self.destinations_ui.protocol), p.muted))
+            .child(forms::field("Host (sin protocolo ni clave)", &self.destinations_ui.host, p))
+            .child(forms::field("Puerto (1–65535)", &self.destinations_ui.port, p))
             .child(forms::field("Aplicación (por ejemplo /live; sin clave)", &self.destinations_ui.application, p))
-            .child(label("Cambiar ID, host, puerto o aplicación requiere asociar una clave nueva. Guardar modifica el registro y deja el destino en borrador.", p.muted));
+            .child(label("Cambiar ID, protocolo, host, puerto o aplicación requiere asociar una clave nueva. Guardar modifica el registro y deja el destino en borrador.", p.muted));
         if stale {
             body = body.child(label("El estado cambió. Vuelve a Editar el destino o inicia un formulario nuevo antes de guardar.", p.warn));
         }
@@ -339,7 +380,7 @@ impl Studio {
         window.open_dialog(cx, move |dialog, _, _| {
             let request = request.clone();
             let weak = weak.clone();
-            dialog.title(Text::new("destination-review-title".into(), "Revisar destino RTMPS".into()))
+            dialog.title(Text::new("destination-review-title".into(), "Revisar destino".into()))
                 .child(Text::new("destination-review-body".into(), description.clone().into()))
                 .footer(DialogFooter::new().child(DialogClose::new().trigger(|b| b.label("Cancelar")))
                     .child(DialogAction::new().child(control("approve-destination", "Aprobar destino"))))
@@ -444,12 +485,13 @@ impl Studio {
             .collect::<Vec<_>>()
             .join("\n");
         let description = format!(
-            "{}\n\nPerfil: {} · {} kb/s · keyframes {} s\n{}\n\nConfirmar inicia una emisión hacia este destino. TLS verifica el certificado; la recepción de medios todavía debe comprobarse. La autorización caduca si el estado cambia o pasan 60 segundos.",
+            "{}\n\nPerfil: {} · {} kb/s · keyframes {} s\n{}\n\nConfirmar inicia una emisión hacia este destino. {}; la recepción de medios todavía debe comprobarse. La autorización caduca si el estado cambia o pasan 60 segundos.",
             describe(request.destination()),
             profile.id,
             profile.bitrate_kbps,
             profile.keyframe_seconds,
-            warning
+            warning,
+            security_note(request.destination().protocol)
         );
         let request = Rc::new(RefCell::new(Some(request)));
         let weak = cx.entity().downgrade();
@@ -457,7 +499,7 @@ impl Studio {
         window.open_dialog(cx, move |dialog, _, _| {
             let request = request.clone();
             let weak = weak.clone();
-            dialog.title(Text::new("destination-start-title".into(), "Confirmar transmisión RTMPS".into()))
+            dialog.title(Text::new("destination-start-title".into(), "Confirmar transmisión".into()))
                 .child(Text::new("destination-start-body".into(), description.clone().into()))
                 .footer(DialogFooter::new().child(DialogClose::new().trigger(|b| b.label("Cancelar")))
                     .child(DialogAction::new().child(control("start-approved-destination", "Iniciar transmisión"))))
@@ -475,7 +517,7 @@ impl Studio {
     }
 
     pub(super) fn destinations_action(&self, cx: &mut Context<Self>) -> Button {
-        quiet("open-destinations", "Configurar destinos RTMPS").on_click(cx.listener(
+        quiet("open-destinations", "Configurar destinos").on_click(cx.listener(
             |view, _, window, cx| {
                 view.prepare_destination_draft(None, window, cx);
                 view.panel = Some(Panel::Destinations);

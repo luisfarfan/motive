@@ -64,6 +64,7 @@ unsafe extern "C" {
     fn motive_output_info(engine: *mut c_void, target: u32) -> *mut c_char;
     fn motive_output_packet_trace(engine: *mut c_void, target: u32) -> *mut c_char;
     fn motive_stop_output_target(engine: *mut c_void, target: u32);
+    fn motive_pause_output_target(engine: *mut c_void, target: u32, pause: bool) -> bool;
     fn motive_total_frames() -> u32;
     fn motive_lagged_frames() -> u32;
     fn motive_busy_drops(engine: *mut c_void) -> u64;
@@ -399,6 +400,13 @@ impl Engine {
     }
     pub fn stop_output_target(&mut self, target: crate::core::output::OutputTarget) {
         unsafe { motive_stop_output_target(self.raw, target.index()) };
+    }
+    pub fn pause_output_target(
+        &mut self,
+        target: crate::core::output::OutputTarget,
+        pause: bool,
+    ) -> anyhow::Result<()> {
+        self.checked(unsafe { motive_pause_output_target(self.raw, target.index(), pause) })
     }
     pub fn output_packet_trace(
         &self,

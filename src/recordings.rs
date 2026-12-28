@@ -1,7 +1,10 @@
 //! Bounded recording metadata on a worker, never media validation on the owner.
 //! Only Motive-generated basenames inside the configured recording directory
 //! are admitted. No source, capture, encoder or media clock is owned here.
-use crate::core::output::{OutputPhase, OutputRuntime};
+use crate::{
+    core::output::{OutputPhase, OutputRuntime},
+    remux::{Remux, RemuxStatus},
+};
 use serde::Serialize;
 use std::{
     ffi::{CStr, CString},
@@ -28,7 +31,7 @@ impl std::fmt::Display for LibraryError {
     }
 }
 impl std::error::Error for LibraryError {}
-fn error(code: &'static str) -> LibraryError {
+pub(crate) fn error(code: &'static str) -> LibraryError {
     LibraryError { code }
 }
 type Result<T> = std::result::Result<T, LibraryError>;
@@ -51,6 +54,8 @@ pub struct Recording {
     pub failure_code: Option<String>,
     pub attempt_id: Option<u64>,
     pub media_verified: bool,
+    /// A closed MKV that `remux_recording` accepts right now.
+    pub remuxable: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -75,6 +80,8 @@ pub struct Snapshot {
     pub omitted_entries: usize,
     pub truncated: bool,
     pub items: Vec<Recording>,
+    /// The current or last conversion of this session.
+    pub remux: Option<RemuxStatus>,
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +105,8 @@ pub struct Library {
     scan: Scan,
     phase: ScanPhase,
     error: Option<LibraryError>,
+    remux: Remux,
+    rescan: bool,
 }
 impl Library {
     pub fn new() -> Self {
@@ -110,17 +119,19 @@ impl Library {
             scan: Scan::default(),
             phase: ScanPhase::Idle,
             error: None,
+            remux: Remux::default(),
+            rescan: false,
         }
     }
     pub fn busy(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.remux.busy()
     }
 
     /// Admission belongs to Production, which rejects this during shutdown.
     /// A worker owns only its path and metadata; dropping this object never
     /// joins it on the UI thread. Normal shutdown must poll until !busy().
     pub fn refresh(&mut self) -> Result<()> {
-        if self.busy() {
+        if self.pending.is_some() {
             return Err(error("RECORDING_SCAN_BUSY"));
         }
         let directory = self.directory.clone();
@@ -137,7 +148,31 @@ impl Library {
         Ok(())
     }
 
+    /// Copies one closed MKV into an MP4 beside it, on its own worker.
+    pub fn remux(&mut self, id: &str, output: &OutputRuntime) -> Result<()> {
+        if output.native_busy && self.owns(output, id) {
+            return Err(error("RECORDING_IN_USE"));
+        }
+        self.remux.start(&self.directory, id)
+    }
+    /// Also how a shutdown stops waiting for a long conversion.
+    pub fn cancel_remux(&mut self) {
+        self.remux.cancel();
+        self.rescan = false;
+    }
+    fn owns(&self, output: &OutputRuntime, id: &str) -> bool {
+        output
+            .path
+            .as_deref()
+            .is_some_and(|p| Path::new(p) == self.directory.join(id))
+    }
+
     pub fn poll(&mut self) {
+        self.rescan |= self.remux.poll();
+        if self.rescan && self.pending.is_none() {
+            self.rescan = false;
+            let _ = self.refresh();
+        }
         let Some(receiver) = &self.pending else {
             return;
         };
@@ -169,10 +204,7 @@ impl Library {
             .entries
             .iter()
             .map(|entry| {
-                let owns = output
-                    .path
-                    .as_deref()
-                    .is_some_and(|p| Path::new(p) == self.directory.join(&entry.id));
+                let owns = self.owns(output, &entry.id);
                 let state = if owns && output.native_busy {
                     if output.cancel_requested
                         || output.phase == OutputPhase::Stopping
@@ -199,6 +231,9 @@ impl Library {
                     },
                     attempt_id: if owns { output.attempt_id } else { None },
                     media_verified: false,
+                    remuxable: entry.id.ends_with(".mkv")
+                        && !(owns && output.native_busy)
+                        && !self.remux.busy(),
                 }
             })
             .collect();
@@ -214,14 +249,15 @@ impl Library {
             omitted_entries: self.scan.omitted_entries,
             truncated: self.scan.truncated,
             items,
+            remux: self.remux.status(),
         }
     }
 }
 
-fn valid_id(id: &str) -> bool {
-    let Some(stamp) = id
+pub(crate) fn valid_id(id: &str) -> bool {
+    let Some((stamp, "mkv" | "mp4" | "mov")) = id
         .strip_prefix("motive-")
-        .and_then(|s| s.strip_suffix(".mkv"))
+        .and_then(|name| name.split_once('.'))
     else {
         return false;
     };
@@ -365,7 +401,7 @@ impl RevealCapability {
 pub fn prepare_reveal(id: &str) -> Result<RevealCapability> {
     prepare_reveal_in(&crate::paths::recordings_dir(), id)
 }
-fn prepare_reveal_in(directory: &Path, id: &str) -> Result<RevealCapability> {
+pub(crate) fn prepare_reveal_in(directory: &Path, id: &str) -> Result<RevealCapability> {
     if !valid_id(id) {
         return Err(error("INVALID_RECORDING_ID"));
     }
@@ -446,7 +482,11 @@ mod tests {
     fn only_generated_basenames_can_be_revealed() {
         let f = Fixture::new();
         fs::write(f.0.join("motive-123.mkv"), b"not yet validated media").unwrap();
-        assert!(prepare_reveal_in(&f.0, "motive-123.mkv").is_ok());
+        for extension in ["mkv", "mp4", "mov"] {
+            let id = format!("motive-123.{extension}");
+            fs::write(f.0.join(&id), b"not yet validated media").unwrap();
+            assert!(prepare_reveal_in(&f.0, &id).is_ok());
+        }
         for id in [
             "../motive-123.mkv",
             "/tmp/motive-123.mkv",
@@ -455,6 +495,9 @@ mod tests {
             "secret.txt",
             "motive-.mkv",
             "motive-12.MKV",
+            "motive-12.webm",
+            "motive-12.partial.mp4",
+            ".motive-12.partial.mp4",
         ] {
             assert_eq!(
                 prepare_reveal_in(&f.0, id).err().unwrap().code,

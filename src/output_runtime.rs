@@ -1,6 +1,7 @@
 //! Output policy on the existing Production owner; no multimedia worker here.
 use super::{
     Production,
+    formats::Route,
     output::{OutputKind, OutputRegistry, OutputTarget, OutputVideo},
 };
 use std::{
@@ -17,6 +18,29 @@ impl Production {
                 .observe(self.engine.output_observation(target));
         }
         outputs
+    }
+
+    /// The container or protocol this target would use if it started now.
+    pub(super) fn route(&self, target: OutputTarget) -> anyhow::Result<Route> {
+        Ok(match target {
+            OutputTarget::Recording => Route::Recording(self.profile(target).container),
+            OutputTarget::Streaming => Route::Streaming(self.stream_transport()?),
+        })
+    }
+
+    pub(super) fn pause_target(&mut self, target: OutputTarget, pause: bool) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            target == OutputTarget::Recording,
+            "OUTPUT_PAUSE_UNSUPPORTED: solo la grabación se puede pausar"
+        );
+        anyhow::ensure!(
+            !self.outputs.get(target).cancel_requested,
+            "OUTPUT_NOT_ACTIVE"
+        );
+        self.engine.pause_output_target(target, pause)?;
+        let observation = self.engine.output_observation(target);
+        self.outputs.get_mut(target).observe(observation);
+        Ok(())
     }
 
     pub(super) fn poll_outputs(&mut self) {
@@ -75,10 +99,15 @@ impl Production {
         let profile = self.profile(selected).clone();
         // Includes the legacy UDP path before reserving a file or an attempt.
         profile.validate_for_output()?;
-        let profile_json = serde_json::to_string(&profile)?;
+        let profile_json = if legacy_udp {
+            serde_json::to_string(&profile)?
+        } else {
+            self.route(target)?.policy(&profile)?
+        };
         let path = if target == OutputTarget::Recording {
             let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros();
-            let path = crate::paths::recordings_dir().join(format!("motive-{stamp}.mkv"));
+            let path = crate::paths::recordings_dir()
+                .join(format!("motive-{stamp}.{}", profile.container.extension()));
             fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)

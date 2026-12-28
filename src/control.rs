@@ -234,6 +234,7 @@ pub(crate) fn tool(
             | "cancel_output"
             | "stop_output_target"
             | "cancel_output_target"
+            | "cancel_remux"
             | "cancel_all_outputs"
             | "request_shutdown"
             | "cancel_transition"
@@ -343,7 +344,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "encoders",
-            "Encoders H.264 registrados, capacidad hardware y selección efectiva de grabación.",
+            "Encoders H.264, HEVC y AV1 registrados, capacidad hardware y selección efectiva de grabación.",
             json!({}),
             &[],
             true,
@@ -472,10 +473,26 @@ pub fn tools() -> Vec<Value> {
     result.push(tool("recordings", "Consulta metadatos acotados de la carpeta fija de grabaciones. closed_unverified no certifica contenido ni integridad; no devuelve medios.", json!({}), &[], true));
     result.push(tool("refresh_recordings", "Actualiza la biblioteca mediante un worker; consulta recordings hasta phase ready/error. No valida ni abre medios.", json!({}), &[], false));
     result.push(tool("output_diagnostics", "Observaciones acotadas de paquetes y finalización del destino. Despacho no confirma escritura ni recepción; no transporta audio/video.", json!({"target":target.clone()}), &["target"], true));
+    result.push(tool("remux_recording", "Copia sin recodificar un MKV cerrado de la biblioteca a un MP4 junto a él. Conserva el MKV y nunca reemplaza un MP4. Consulta recordings.remux hasta completed/error/cancelled.", json!({"recording_id":{"type":"string","pattern":"^motive-[0-9]{1,24}\\.mkv$"}}), &["recording_id"], false));
+    result.push(tool(
+        "cancel_remux",
+        "Cancela la conversión en curso y descarta solo su MP4 parcial; el MKV no cambia.",
+        json!({}),
+        &[],
+        false,
+    ));
     for (name, description) in [
         (
+            "pause_output_target",
+            "Pausa solo la grabación activa, sin cerrar el archivo ni afectar la transmisión. outputs.recording.paused lo refleja; repetir es inocuo. Streaming devuelve OUTPUT_PAUSE_UNSUPPORTED.",
+        ),
+        (
+            "resume_output_target",
+            "Continúa la grabación pausada en el mismo archivo, sin hueco. active_duration_ms excluye las pausas.",
+        ),
+        (
             "start_output",
-            "Inicia solo este destino con su perfil. Permite MKV y RTMP loopback concurrentes; no cambia fuentes, canvas ni la otra salida.",
+            "Inicia solo este destino con su perfil. Permite grabar y transmitir por loopback a la vez; no cambia fuentes, canvas ni la otra salida.",
         ),
         (
             "stop_output_target",
@@ -504,12 +521,14 @@ pub fn tools() -> Vec<Value> {
     let profile = json!({"type":"object","additionalProperties":false,"properties":{
         "id":profile_id,"encoder":{"type":"string","enum":["auto","videotoolbox","x264"]},
         "bitrate_kbps":{"type":"integer","minimum":250,"maximum":20000},"rate_control":{"const":"cbr"},
-        "keyframe_seconds":{"type":"integer","minimum":1,"maximum":10},"frame_reordering":{"type":"boolean"}},
+        "keyframe_seconds":{"type":"integer","minimum":1,"maximum":10},"frame_reordering":{"type":"boolean"},
+        "video_codec":{"type":"string","enum":crate::core::formats::VideoCodec::ALL},
+        "container":{"type":"string","enum":crate::core::formats::Container::ALL}},
         "required":["id","encoder","bitrate_kbps","rate_control","keyframe_seconds","frame_reordering"]});
     for (op, description, properties, required, readonly) in [
         (
             "output_capabilities",
-            "Capacidades y límites reales; resolución/FPS fijos por canvas.",
+            "Capacidades y límites reales; formats lista contenedores, codecs y protocolos con sus combinaciones válidas. Resolución/FPS fijos por canvas.",
             json!({}),
             vec![],
             true,
@@ -523,7 +542,7 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "upsert_output_profile",
-            "Crea/reemplaza un perfil mientras idle; aplica a ambas salidas si comparten ID. Guardado explícito.",
+            "Crea/reemplaza un perfil mientras idle; aplica a ambas salidas si comparten ID. video_codec y container van juntos; sin ambos se usa H.264 en MKV. HEVC exige VideoToolbox y AV1 encoder auto. container solo afecta a grabaciones. Guardado explícito.",
             json!({"profile":profile}),
             vec!["profile"],
             false,
@@ -544,22 +563,22 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "save_output_profiles",
-            "Guarda definiciones en output-profiles.json v1; no incluye escenas, selección ni endpoints.",
+            "Guarda definiciones en output-profiles.json v2; no incluye escenas, selección ni endpoints.",
             json!({}),
             vec![],
             false,
         ),
         (
             "load_output_profiles",
-            "Reemplaza perfiles desde archivo local validado mientras idle; una selección ausente pasa al primer perfil cargado.",
+            "Reemplaza perfiles desde archivo local validado (v2, o v1 migrado a H.264/MKV) mientras idle; una selección ausente pasa al primer perfil cargado.",
             json!({}),
             vec![],
             false,
         ),
         (
             "configure_stream",
-            "Configura solo protocolo y puerto de 127.0.0.1 /live/motive. Sin claves, URLs ni hosts arbitrarios; RTMPS exige confianza TLS del sistema.",
-            json!({"endpoint":{"type":"object","properties":{"transport":{"type":"string","enum":["rtmp","rtmps"]},"port":{"type":"integer","minimum":1024,"maximum":65535}},"required":["transport","port"],"additionalProperties":false}}),
+            "Configura solo protocolo y puerto de 127.0.0.1. Sin claves, URLs ni hosts arbitrarios; RTMPS exige confianza TLS del sistema. SRT llama a un listener; WHIP usa http /live y audio Opus.",
+            json!({"endpoint":{"type":"object","properties":{"transport":{"type":"string","enum":crate::core::formats::Transport::ALL},"port":{"type":"integer","minimum":1024,"maximum":65535}},"required":["transport","port"],"additionalProperties":false}}),
             vec!["endpoint"],
             false,
         ),
@@ -572,7 +591,7 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "start_stream",
-            "Compatibilidad: inicia RTMP(S) local solo cuando no hay otra salida ocupada. Para concurrencia usa start_output con target streaming. Sin reintentos automáticos.",
+            "Compatibilidad: inicia la transmisión local solo cuando no hay otra salida ocupada. Para concurrencia usa start_output con target streaming. Sin reintentos automáticos.",
             json!({}),
             vec![],
             false,
@@ -700,7 +719,7 @@ pub fn tools() -> Vec<Value> {
     result.extend([
         tool("memory_diagnostics", "Diagnóstico de memoria del propio proceso, solo bajo demanda; no inspecciona otras aplicaciones.", json!({}), &[], true),
         tool("creator_packs", "Estado compartido del plan e instalación local de Creator Packs. No instala ni descarga contenido.", json!({}), &[], true),
-        tool("destinations", "Destinos RTMPS registrados y aprobaciones locales. Nunca devuelve claves.", json!({}), &[], true),
+        tool("destinations", "Destinos RTMPS, SRT y WHIP registrados y aprobaciones locales. Nunca devuelve claves.", json!({}), &[], true),
         tool("select_approved_destination", "Selecciona solo un destino previamente aprobado por ID; null vuelve al modo loopback. No aprueba ni inicia una emisión externa.", json!({"id":{"type":["string","null"],"maxLength":48}}), &["id"], false),
         tool("preflight_destination", "Valida configuración y acceso opaco a Keychain por ID aprobado; no conecta ni verifica entrega.", json!({"id":{"type":"string","minLength":1,"maxLength":48}}), &["id"], true),
         tool("show_control_status", "Estado compartido de reglas, Live Deck, cooldowns, jobs, recibos e historial del owner real.", json!({}), &[], true),

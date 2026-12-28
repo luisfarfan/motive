@@ -4,6 +4,7 @@ mod diagnostics;
 mod engine;
 mod paths;
 mod recordings;
+mod remux;
 mod scene;
 
 use core::Production;

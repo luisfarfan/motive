@@ -243,6 +243,7 @@ mod workspace;
 mod configuration;
 mod creator_packs;
 mod destinations;
+mod formats;
 mod forms;
 mod lifecycle;
 mod outputs;

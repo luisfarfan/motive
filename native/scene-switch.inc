@@ -1,9 +1,9 @@
 /* Main-thread scene control; libobs owns transition rendering/timing. These
  * callbacks publish only counters, never mutate the graph or call output APIs. */
-static void transition_stopped(void *data,calldata_t *cd) {
-    (void)cd;transition_events *events=data;atomic_fetch_add(&events->stops,1);
-}
+static bool scene_controls_init(motive_engine *e);
+static void scene_transition_kind(motive_engine *e,unsigned kind);
 static bool scene_busy(motive_engine *e) {return e->scene_phase==SCENE_PREPARING || e->scene_phase==SCENE_RUNNING;}
+#include "transition-sources.inc"
 static visual_scene *scene_find(motive_engine *e,const char *id) {
     for(size_t i=0;i<e->scene_count;i++) if(!strcmp(e->scenes[i]->id,id)) return e->scenes[i];
     return NULL;
@@ -22,19 +22,18 @@ static void scene_drop_preparation(motive_engine *e) {
     }
 }
 static bool scene_controls_init(motive_engine *e) {
-    const char *ids[]={"cut_transition","fade_transition"};
+    // The other kinds are created by motive_prepare_transition when configured.
     for(unsigned i=0;i<2;i++) if(!e->transitions[i]) {
-        e->transitions[i]=obs_source_create_private(ids[i],i ? "Motive Fade":"Motive Cut",NULL);
+        e->transitions[i]=transition_create(e,i,NULL);
         if(!e->transitions[i]) {snprintf(e->error,sizeof(e->error),"TRANSITION_UNAVAILABLE");return false;}
-        signal_handler_connect(obs_source_get_signal_handler(e->transitions[i]),"transition_stop",transition_stopped,&e->transition_events[i]);
     }
     return true;
 }
 static void scene_controls_release(motive_engine *e) {
     scene_drop_preparation(e);free(e->scene_blocked);e->scene_blocked=NULL;
-    for(unsigned i=0;i<2;i++) if(e->transitions[i]) {
-        signal_handler_disconnect(obs_source_get_signal_handler(e->transitions[i]),"transition_stop",transition_stopped,&e->transition_events[i]);
-        obs_transition_clear(e->transitions[i]);obs_source_release(e->transitions[i]);e->transitions[i]=NULL;
+    for(unsigned i=0;i<TRANSITION_KINDS;i++) {
+        transition_discard(e,i,e->transitions[i]);e->transitions[i]=NULL;
+        free(e->transition_settings[i]);e->transition_settings[i]=NULL;
     }
 }
 static void scene_transition_kind(motive_engine *e,unsigned kind) {
@@ -85,6 +84,7 @@ static void scene_abort(motive_engine *e,enum scene_phase phase,const char *erro
         e->scene_progress=obs_transition_get_time(e->transitions[e->transition_index]);
         obs_source_t *from=obs_scene_get_source(e->scene_from_native->scene);
         obs_source_inc_active(from);obs_transition_set(e->transitions[e->transition_index],from);obs_source_dec_active(from);
+        if(e->transition_index==TRANSITION_STINGER) transition_renew(e,TRANSITION_STINGER);
     }
     scene_drop_preparation(e);e->scene_phase=phase;
     snprintf(e->scene_error,sizeof(e->scene_error),"%s",error ?: "");
@@ -104,6 +104,9 @@ void motive_poll_scene(motive_engine *e) {
             if(!e->scene_ready_frame) {e->scene_ready_frame=frame;return;}
             if(frame-e->scene_ready_frame<2*1000000000ULL/30) return;
         }
+        if(!transition_ready(e,e->scene_kind,e->transitions[e->scene_kind])) return;
+        // OBS plays a stinger for its media length plus a fixed 250 ms tail.
+        if(e->scene_kind==TRANSITION_STINGER) e->scene_duration_ms=transition_media_ms(e->transitions[TRANSITION_STINGER])+250;
         scene_transition_kind(e,e->scene_kind);
         e->transition_stop_baseline=atomic_load(&e->transition_events[e->transition_index].stops);
         e->scene_phase=SCENE_RUNNING;
@@ -132,7 +135,7 @@ void motive_poll_scene(motive_engine *e) {
             scene_activity(e,e->scene_target_native->visible_mask,0);return;
         }
         // A target-only failure rolls back to the still-healthy previous scene.
-        // Fade still requires a healthy origin. Cut must be allowed to leave a
+        // Every timed kind still requires a healthy origin. Cut must be allowed to leave a
         // failed origin: its completion signal can arrive on the next render,
         // and rolling back here would return to the known-broken scene. Target
         // health remains mandatory; the core bounds its safe-fallback attempt.
@@ -144,11 +147,13 @@ void motive_poll_scene(motive_engine *e) {
 }
 bool motive_switch_scene(motive_engine *e,const char *id,unsigned kind,unsigned duration) {
     e->error[0]=0;
-    if(kind>1 || (kind==0 && duration!=0) || (kind==1 && (duration<100 || duration>5000))) {snprintf(e->error,sizeof(e->error),"INVALID_TRANSITION");return false;}
+    bool timed=kind!=0 && kind!=TRANSITION_STINGER;
+    if(kind>=TRANSITION_KINDS || (timed ? duration<100 || duration>5000 : duration!=0)) {snprintf(e->error,sizeof(e->error),"INVALID_TRANSITION");return false;}
     if(scene_busy(e)) {
         if(!strcmp(e->scene_target,id)) return true; // Same pending target is idempotent.
         snprintf(e->error,sizeof(e->error),"TRANSITION_BUSY");return false;
     }
+    if(!e->transitions[kind]) {snprintf(e->error,sizeof(e->error),"TRANSITION_UNAVAILABLE");return false;}
     visual_scene *target=scene_find(e,id),*from=scene_find(e,e->scene_current);
     if(!target || !from) {snprintf(e->error,sizeof(e->error),"SCENE_UNAVAILABLE");return false;}
     if(target==from) return true;
@@ -160,7 +165,7 @@ bool motive_switch_scene(motive_engine *e,const char *id,unsigned kind,unsigned 
     e->scene_from_native=from;e->scene_target_native=target;
     if(editing) {
         // Preserve idle editor selection of empty/cold scenes. Live switching
-        // always goes through preparation and the official Cut/Fade start API.
+        // always goes through preparation and the official transition start API.
         scene_transition_kind(e,kind);
         obs_source_t *scene=obs_scene_get_source(target->scene);obs_source_inc_active(scene);
         obs_transition_set(e->transitions[kind],scene);obs_source_dec_active(scene);
@@ -189,7 +194,7 @@ char *motive_scene_state(motive_engine *e) {
         blocked=[NSJSONSerialization JSONObjectWithData:[@(e->scene_blocked) dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     NSDictionary *state=@{@"operation_id":@(e->scene_operation),@"phase":@(phases[e->scene_phase]),@"current_scene":@(e->scene_current),
         @"from_scene":e->scene_from[0] ? @(e->scene_from):[NSNull null],@"target_scene":e->scene_target[0] ? @(e->scene_target):[NSNull null],
-        @"kind":e->scene_kind ? @"fade":@"cut",@"duration_ms":@(e->scene_duration_ms),@"progress":@(fmaxf(0,fminf(1,progress))),
+        @"kind":@(transition_kinds[e->scene_kind]),@"duration_ms":@(e->scene_duration_ms),@"progress":@(fmaxf(0,fminf(1,progress))),
         @"error":e->scene_error[0] ? @(e->scene_error):[NSNull null],@"blocked_sources":blocked,
         @"source_instances_created":@(e->visual_instances),@"scenes_built":@(e->scenes_built)};
     NSData *data=[NSJSONSerialization dataWithJSONObject:state options:0 error:nil];

@@ -4,7 +4,7 @@ use super::{components::*, fixture::Pattern, theme::Palette};
 use crate::{
     control,
     core::{Command, Production, Variant},
-    scene::{SourceInput, SourceKind, TransitionConfig, TransitionKind},
+    scene::{SourceInput, SourceKind},
     window_options,
 };
 use gpui_kit::assets::IconName;
@@ -250,6 +250,7 @@ mod outputs;
 mod profiling;
 mod recordings;
 mod show_control;
+mod transitions;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Panel {

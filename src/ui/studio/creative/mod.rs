@@ -36,6 +36,9 @@ impl Studio {
             None => format!("library-{}", self.creative.tab as u8),
         }
     }
+    pub(super) fn managed_assets(&self) -> &[AssetStatus] {
+        &self.creative.assets
+    }
     pub(super) fn has_overlay_draft_for(&self, id: &str) -> bool {
         self.creative
             .draft

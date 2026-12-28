@@ -5,6 +5,7 @@ mod engine;
 mod paths;
 mod recordings;
 mod scene;
+mod transitions;
 
 use core::Production;
 use gpui_kit::*;

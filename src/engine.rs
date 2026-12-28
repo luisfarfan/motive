@@ -51,6 +51,7 @@ unsafe extern "C" {
     fn motive_ack_overlay_animation(engine: *mut c_void, operation: u64) -> bool;
     fn motive_graph_health(engine: *mut c_void) -> *mut c_char;
     fn motive_poll_scene(engine: *mut c_void);
+    fn motive_prepare_transition(engine: *mut c_void, kind: u32, settings: *const c_char) -> bool;
     fn motive_switch_scene(
         engine: *mut c_void,
         id: *const c_char,
@@ -359,16 +360,29 @@ impl Engine {
     pub fn switch_scene(
         &mut self,
         id: &str,
-        config: crate::scene::TransitionConfig,
+        config: &crate::scene::TransitionConfig,
     ) -> anyhow::Result<()> {
         config.validate()?;
         let id = CString::new(id)?;
-        let kind = match config.kind {
-            crate::scene::TransitionKind::Cut => 0,
-            crate::scene::TransitionKind::Fade => 1,
-        };
         self.checked(unsafe {
-            motive_switch_scene(self.raw, id.as_ptr(), kind, config.duration_ms)
+            motive_switch_scene(
+                self.raw,
+                id.as_ptr(),
+                config.kind().index(),
+                config.duration_ms(),
+            )
+        })
+    }
+    /// Loads the official OBS source with these settings before it is needed.
+    /// On failure the previously prepared source and settings stay in place.
+    pub fn prepare_transition(
+        &mut self,
+        kind: crate::scene::TransitionKind,
+        settings: &serde_json::Value,
+    ) -> anyhow::Result<()> {
+        let settings = CString::new(settings.to_string())?;
+        self.checked(unsafe {
+            motive_prepare_transition(self.raw, kind.index(), settings.as_ptr())
         })
     }
     pub fn cancel_scene(&mut self, operation: u64) -> anyhow::Result<()> {

@@ -150,6 +150,13 @@ pub struct AssetCatalog {
     assets: File,
     imports: File,
 }
+/// OBS picks its alpha-capable VP8/VP9 decoder from this tag alone, and the
+/// remux drops all other metadata.
+fn has_alpha(stream: &serde_json::Value) -> bool {
+    ["alpha_mode", "ALPHA_MODE"]
+        .iter()
+        .any(|key| stream["tags"][key] == "1")
+}
 impl AssetCatalog {
     pub fn new(root: PathBuf) -> anyhow::Result<Self> {
         let directory = open_directory_chain(&root)?;
@@ -444,7 +451,7 @@ impl AssetCatalog {
             args.extend(["-enable_drefs", "0", "-use_absolute_path", "0"]);
         }
         let mut probe = Command::new(crate::paths::media_tool("ffprobe")?);
-        probe.args(&args).args(["-count_frames", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate,nb_read_frames:format=duration", "-of", "json", "-i", &input_path]);
+        probe.args(&args).args(["-count_frames", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate,nb_read_frames:stream_tags=alpha_mode:format=duration", "-of", "json", "-i", &input_path]);
         let result = run_bounded(&mut probe, &[&input.file], 30)?;
         let info: serde_json::Value =
             serde_json::from_slice(&result).context("ASSET_VIDEO_INVALID")?;
@@ -534,6 +541,11 @@ impl AssetCatalog {
             "-1",
             "-map_chapters",
             "-1",
+        ]);
+        if has_alpha(video) {
+            remux.args(["-metadata:s:v:0", "alpha_mode=1"]);
+        }
+        remux.args([
             "-c",
             "copy",
             "-fflags",
@@ -875,6 +887,21 @@ mod tests {
                 ImageFormat::Png
             );
             assert_eq!((asset.width, asset.height), (12, 7));
+        }
+    }
+    /// No media tools here: a child process briefly inherits the catalog locks
+    /// of the tests running beside it. scripts/verify_h23_transitions.py imports
+    /// a transparent VP9 file and measures the result in a recording.
+    #[test]
+    fn transparency_marker_is_read_in_both_container_spellings() {
+        for (stream, expected) in [
+            (serde_json::json!({"tags":{"alpha_mode":"1"}}), true),
+            (serde_json::json!({"tags":{"ALPHA_MODE":"1"}}), true),
+            (serde_json::json!({"tags":{"alpha_mode":"0"}}), false),
+            (serde_json::json!({"tags":{}}), false),
+            (serde_json::json!({}), false),
+        ] {
+            assert_eq!(has_alpha(&stream), expected, "{stream}");
         }
     }
     #[test]

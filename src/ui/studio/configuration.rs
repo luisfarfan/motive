@@ -1,4 +1,4 @@
-use super::forms::{field, integer};
+use super::forms::field;
 use super::*;
 use crate::core::{
     RecordingEncoder,
@@ -116,44 +116,7 @@ impl Studio {
                         )),
                     ),
             )
-            .child(field(
-                "Duración de Fade (100–5000 ms)",
-                &self.forms.fade_ms,
-                p,
-            ))
-            .child(
-                row()
-                    .child(self.action(
-                        "transition-cut",
-                        "Cut",
-                        Command::ConfigureTransition {
-                            transition: TransitionConfig {
-                                kind: TransitionKind::Cut,
-                                duration_ms: 0,
-                            },
-                        },
-                        cx,
-                    ))
-                    .child(
-                        quiet("transition-fade", "Aplicar Fade").on_click(cx.listener(
-                            |v, _, _, cx| match integer(&v.forms.fade_ms.read(cx).value()) {
-                                Ok(duration_ms) => v.form_submit(
-                                    Command::ConfigureTransition {
-                                        transition: TransitionConfig {
-                                            kind: TransitionKind::Fade,
-                                            duration_ms,
-                                        },
-                                    },
-                                    cx,
-                                ),
-                                Err(e) => {
-                                    v.message = e.into();
-                                    cx.notify();
-                                }
-                            },
-                        )),
-                    ),
-            )
+            .child(self.transition_settings(cx))
             .child(label(
                 format!(
                     "Transición: {} · destino {} · {:.0}%",

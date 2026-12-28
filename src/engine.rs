@@ -6,6 +6,8 @@ use std::{
 
 #[path = "engine_extras.rs"]
 mod extras;
+#[path = "engine_probe.rs"]
+mod probe;
 
 unsafe extern "C" {
     fn motive_create(

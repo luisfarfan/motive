@@ -61,7 +61,13 @@ pub fn settings_schema() -> Value {
                 object(json!({"mode":{"const":"aspect_ratio"},"width":int(ASPECT),"height":int(ASPECT)}))]},
             "sampling":names(&Sampling::ALL),"undistort":boolean})),
         tagged("render_delay",json!({"delay_ms":int(DELAY_MS)})),
-        tagged("blur",json!({"radius":float(BLUR_RADIUS)}))
+        tagged("blur",json!({"radius":float(BLUR_RADIUS)})),
+        tagged("person_segmentation",json!({"quality":names(&SegmentationQuality::ALL),
+            "edge_softness":float(UNIT),"edge_shift":float(EDGE_SHIFT),"background_blur":float(BLUR_RADIUS)})),
+        tagged("backdrop",json!({"background":{"oneOf":[
+            object(json!({"source":{"const":"color"},"color":color})),
+            object(json!({"source":{"const":"bundled"},"name":names(&BundledBackground::ALL)})),
+            object(json!({"source":{"const":"asset"},"asset_id":asset}))]}}))
     ]})
 }
 /// Read-only description for agents and the UI. `runtime` is the native
@@ -71,7 +77,7 @@ pub fn capabilities(runtime: &Value) -> Value {
         .iter()
         .map(|kind| {
             json!({"kind":kind,"label":kind.label(),
-                "origin":if *kind == FilterKind::Blur {"motive"} else {"obs-filters 33.0.1"},
+                "origin":if kind.is_motive() {"motive"} else {"obs-filters 33.0.1"},
                 "available":runtime["registered"][kind.native_id()] == true,
                 "defaults":kind.defaults()})
         })
@@ -80,13 +86,14 @@ pub fn capabilities(runtime: &Value) -> Value {
         "limits":{"filters_per_source":MAX_FILTERS_PER_SOURCE},
         "order":"index 0 is applied first, directly on the source",
         "bundled_luts":BundledLut::ALL.iter().map(|l|json!({"name":l,"label":l.label()})).collect::<Vec<_>>(),
-        "assets":{"lut":"import_asset: .cube (1D ≤ 65536, 3D ≤ 65) or a 512x512 image","mask":"import_asset: PNG JPEG or WebP image"},
+        "assets":{"lut":"import_asset: .cube (1D ≤ 65536, 3D ≤ 65) or a 512x512 image","mask":"import_asset: PNG JPEG or WebP image","backdrop":"import_asset: image or video"},
+        "bundled_backgrounds":BundledBackground::ALL.iter().map(|b|json!({"name":b,"label":b.label()})).collect::<Vec<_>>(),
         "live_edit":"all filter commands are admitted while recording or streaming",
         "not_exposed":{"hdr_tonemap_filter":"canvas and sources are SDR Rec.709","sdr_on_hdr_filter":"canvas is SDR","async_delay_filter":"render_delay covers every source kind"},
-        "project_schema":PROJECT_VERSION,"module_loaded":runtime["module_loaded"] == true})
+        "project_schema":PROJECT_VERSION,"virtual_background_schema":VIRTUAL_BACKGROUND_VERSION,"module_loaded":runtime["module_loaded"] == true})
 }
 pub fn is_query(op: &str) -> bool {
-    matches!(op, "video_filter_capabilities" | "video_filters")
+    matches!(op, "video_filter_capabilities" | "video_filters") || virtual_background::is_query(op)
 }
 pub fn tools() -> Vec<Value> {
     let id = json!({"type":"string","minLength":1,"maxLength":48});
@@ -144,6 +151,7 @@ pub fn tools() -> Vec<Value> {
             }
             tool
         })
+        .chain(virtual_background::tools())
         .collect()
 }
 
@@ -154,7 +162,7 @@ mod tests {
     #[test]
     fn every_tool_parses_as_a_typed_command_and_schemas_cover_every_kind() {
         let tools = tools();
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 7 + virtual_background::tools().len());
         for tool in &tools {
             let name = tool["name"].as_str().unwrap();
             assert_eq!(tool["annotations"]["readOnlyHint"], is_query(name));

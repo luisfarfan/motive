@@ -19,6 +19,7 @@ impl Studio {
             "recordings" => "Grabaciones",
             "destinations" => "Destinos RTMPS",
             "live-deck" => "Live Deck",
+            "connectors" => "Cuentas conectadas",
             _ => "Estudio",
         };
         let mut content = col().gap(px(8.));
@@ -76,6 +77,9 @@ impl Studio {
             }
             "live-deck" => {
                 content = content.child(self.live_deck_panel(cx));
+            }
+            "connectors" => {
+                content = content.child(self.connectors_panel(cx));
             }
             "add-source" => {
                 content = content.child(self.device_picker(cx));
@@ -237,6 +241,7 @@ impl Studio {
                     && panel != "recordings"
                     && panel != "destinations"
                     && panel != "live-deck"
+                    && panel != "connectors"
                     && self.forms.revision != self.production.revision,
                 |d| {
                     d.child(label(

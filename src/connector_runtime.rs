@@ -84,6 +84,10 @@ impl Production {
         Ok(())
     }
     pub(super) fn poll_connectors(&mut self) {
+        if self.shutdown_pending {
+            // Closing waits for workers so that no stored token loses its record.
+            self.connectors.cancel_all();
+        }
         for (platform, work, result) in self.connectors.poll() {
             let adoption = match &result {
                 Ok(Outcome::Synced { spec, .. }) => {

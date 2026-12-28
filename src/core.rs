@@ -751,6 +751,7 @@ impl Production {
             && !self.overlays.busy()
             && !self.recordings.busy()
             && !self.destination_credential_busy()
+            && !self.connectors.busy()
         {
             self.shutdown_requested = true;
         }

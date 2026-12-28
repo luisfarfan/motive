@@ -61,6 +61,9 @@ impl Studio {
                     if panel == Panel::Destinations {
                         v.prepare_destination_draft(None, w, cx);
                     }
+                    if panel == Panel::Connectors {
+                        v.prepare_connectors(w, cx);
+                    }
                     v.devices = v.production.engine.devices();
                 } else {
                     v.panel = None;
@@ -95,6 +98,9 @@ impl Studio {
                 .when(panel == Panel::LiveDeck, |button| {
                     button.accessibility_label("Live Deck de producción")
                 })
+                .when(panel == Panel::Connectors, |button| {
+                    button.accessibility_label("Cuentas conectadas")
+                })
                 .tooltip(match id {
                     "audio" => "Configurar mixer de audio",
                     "profiles" => "Perfiles de salida",
@@ -105,6 +111,7 @@ impl Studio {
                     "recordings" => "Biblioteca de grabaciones",
                     "destinations" => "Destinos RTMPS aprobados",
                     "live-deck" => "Live Deck de producción",
+                    "connectors" => "Conectar cuenta de Twitch, YouTube o Kick",
                     _ => text,
                 }),
             None,
@@ -171,6 +178,7 @@ impl Studio {
                     .child(self.panel_button(Panel::Profiles, "", IconName::SlidersHorizontal, cx))
                     .child(self.panel_button(Panel::Recordings, "", IconName::FolderOpen, cx))
                     .child(self.panel_button(Panel::Destinations, "", IconName::Globe, cx))
+                    .child(self.panel_button(Panel::Connectors, "", IconName::CircleUser, cx))
                     .child(self.panel_button(Panel::LiveDeck, "Live Deck", IconName::Layers, cx))
                     .child(self.panel_button(Panel::Agent, "MCP", IconName::Circle, cx))
                     .child(self.output_control(status, OutputTarget::Recording, true, cx))

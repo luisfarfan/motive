@@ -137,7 +137,9 @@ pub struct Loopback {
 }
 pub enum Callback {
     Code(Secret),
-    Denied(String),
+    /// The platform's `error` value. Workers report one fixed code instead;
+    /// only the stand-in tests read the text.
+    Denied(#[cfg_attr(not(test), allow(dead_code))] String),
 }
 impl Loopback {
     /// `port` 0 picks a free port (Google's desktop rule); a fixed port is for

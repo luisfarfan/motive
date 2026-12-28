@@ -28,6 +28,18 @@ typedef struct {
     bool reduces_gain,enabled;
     uint64_t sidechain_epoch;
 } audio_chain_entry;
+// libobs re-places buffered audio for a new sync offset only when the offset
+// the previous packet carried was non-zero (obs-source.c, last_sync_offset): a
+// change made from 0 while audio flows is silently ignored until the source's
+// timing resets. Motive therefore keeps the native offset biased by 1 ns (never
+// 0, far below one sample) and applies changes from the audio thread: arm with
+// 1 ns, let one packet carry it, then set the requested value.
+static void audio_sync_step(audio_input *a,obs_source_t *source) {
+    int64_t want=atomic_load_explicit(&a->sync_want,memory_order_relaxed);
+    if(!want)return;
+    int64_t current=obs_source_get_sync_offset(source);
+    if(current!=want)obs_source_set_sync_offset(source,current?want:1);
+}
 typedef struct audio_chain {
     audio_chain_entry entries[AUDIO_CHAIN_MAX];
     size_t count;
@@ -264,7 +276,8 @@ static bool audio_processing_apply(motive_engine *e,audio_input *a) {
     }
     id offset=request[@"sync_offset_ns"],mono=request[@"mono"],balance=request[@"balance"];
     id monitoring=request[@"monitoring"],mixers=request[@"mixers"];
-    obs_source_set_sync_offset(a->source,[offset isKindOfClass:NSNumber.class]?[offset longLongValue]:0);
+    int64_t offset_ns=[offset isKindOfClass:NSNumber.class]?[offset longLongValue]:0;
+    atomic_store_explicit(&a->sync_want,(offset_ns<0?0:offset_ns)+1,memory_order_relaxed);
     uint32_t flags=obs_source_get_flags(a->source)&~(uint32_t)OBS_SOURCE_FLAG_FORCE_MONO;
     if([mono isKindOfClass:NSNumber.class] && [mono boolValue])flags|=OBS_SOURCE_FLAG_FORCE_MONO;
     obs_source_set_flags(a->source,flags);
@@ -327,8 +340,9 @@ static id audio_processing_json(audio_input *a) {
             @"output_rms_dbfs":@[probe_db(rms[1][0]),probe_db(rms[1][1])],
             @"gain_reduction_db":reduction}];
     }
+    int64_t sync=obs_source_get_sync_offset(a->source);
     return @{@"applied":@(chain->applied),@"monitoring":@(obs_source_get_monitoring_enabled(a->source)),
-        @"mixers":@(obs_source_get_audio_mixers(a->source)),@"filters":filters};
+        @"mixers":@(obs_source_get_audio_mixers(a->source)),@"sync_offset_ns":@(sync>0?sync-1:0),@"filters":filters};
 }
 static bool monitoring_device_found(void *data,const char *name,const char *id) {
     if(name && id)[(__bridge NSMutableArray *)data addObject:@{@"id":@(id),@"name":@(name)}];

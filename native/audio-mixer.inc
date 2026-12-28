@@ -251,6 +251,8 @@ struct audio_input {
     // H23: last processing request (desired state) and its native chain.
     char *processing;
     struct audio_chain *chain;
+    // Desired sync offset in ns, biased by +1 so 0 means "nothing requested yet".
+    _Atomic int64_t sync_want;
 };
 struct audio_mix_meter { audio_metrics metrics; };
 
@@ -261,7 +263,8 @@ static audio_input *audio_find(motive_engine *e,const char *id);
 static void audio_metrics_init(audio_metrics *m) { pthread_mutex_init(&m->lock,NULL); }
 static void audio_flow(void *param,obs_source_t *source,const struct audio_data *data,bool muted) {
     if(!data || !data->frames)return;
-    (void)source;audio_input *input=param;audio_metrics *m=&input->metrics;
+    audio_input *input=param;audio_metrics *m=&input->metrics;
+    audio_sync_step(input,source);
     bool tracing=atomic_load_explicit(&audio_trace.capturing,memory_order_relaxed);
     uint64_t seen=tracing?os_gettime_ns():0,offset;
     char trace_id[64]={0};

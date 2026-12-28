@@ -764,6 +764,9 @@ pub struct ProcessingRuntime {
     pub applied: bool,
     pub monitoring: bool,
     pub mixers: u32,
+    /// Offset libobs is using now; it follows the stored one within two audio packets.
+    #[serde(default)]
+    pub sync_offset_ns: i64,
     pub filters: Vec<FilterRuntime>,
 }
 

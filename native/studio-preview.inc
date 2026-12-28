@@ -15,18 +15,19 @@ struct studio_preview {
     char scene_id[64];
     uint8_t *pixels;uint64_t sequence;
     uint32_t base_width,base_height,width,height;unsigned divisor;
-    gs_texrender_t *render;gs_stagesurf_t *stage;bool staged,failed;uint64_t tick;
+    gs_texrender_t *render[2];gs_stagesurf_t *stage;unsigned current;bool drawn,staged,failed;uint64_t tick;
     atomic_uint_fast64_t renders,graphics_ns,busy_drops;
 };
 static void studio_preview_render(void *data) {
     struct studio_preview *p=data;
     if(p->failed || p->tick++%p->divisor)return;
     uint64_t begin=os_gettime_ns();
-    if(!p->render)p->render=gs_texrender_create(GS_BGRA,GS_ZS_NONE);
+    for(unsigned i=0;i<2;i++)if(!p->render[i])p->render[i]=gs_texrender_create(GS_BGRA,GS_ZS_NONE);
     if(!p->stage)p->stage=gs_stagesurface_create(p->width,p->height,GS_BGRA);
-    if(!p->render || !p->stage){p->failed=true;return;}
-    /* Read the surface staged by the previous pass: the copy is one pass late
-     * instead of stalling the render that Program depends on. */
+    if(!p->render[0] || !p->render[1] || !p->stage){p->failed=true;return;}
+    /* Three steps, one pass apart: draw, stage, read. Staging or reading what
+     * was just drawn makes the driver wait for the GPU on the thread that also
+     * renders Program (measured in docs/h23-studio-extras.md). */
     if(p->staged) {
         uint8_t *data=NULL;uint32_t stride=0;
         if(gs_stagesurface_map(p->stage,&data,&stride)) {
@@ -38,19 +39,22 @@ static void studio_preview_render(void *data) {
         }
         p->staged=false;
     }
+    if(p->drawn) {
+        gs_stage_texture(p->stage,gs_texrender_get_texture(p->render[p->current]));
+        p->staged=true;p->drawn=false;
+    }
     pthread_mutex_lock(&p->lock);
     obs_source_t *scene=obs_source_get_ref(p->scene);
     pthread_mutex_unlock(&p->lock);
     if(!scene)return;
-    gs_texrender_reset(p->render);
-    if(gs_texrender_begin_with_color_space(p->render,p->width,p->height,GS_CS_SRGB)) {
+    p->current^=1;gs_texrender_t *render=p->render[p->current];
+    gs_texrender_reset(render);
+    if(gs_texrender_begin_with_color_space(render,p->width,p->height,GS_CS_SRGB)) {
         struct vec4 clear;vec4_zero(&clear);
         gs_clear(GS_CLEAR_COLOR,&clear,0,0);
         gs_ortho(0,(float)p->base_width,0,(float)p->base_height,-100,100);
         obs_source_video_render(scene);
-        gs_texrender_end(p->render);
-        gs_stage_texture(p->stage,gs_texrender_get_texture(p->render));
-        p->staged=true;atomic_fetch_add(&p->renders,1);
+        gs_texrender_end(render);p->drawn=true;atomic_fetch_add(&p->renders,1);
     }
     obs_source_release(scene);
     atomic_fetch_add(&p->graphics_ns,os_gettime_ns()-begin);
@@ -63,7 +67,7 @@ static void studio_preview_stop(motive_engine *e) {
     e->studio_preview=NULL;
     if(p->scene){obs_source_dec_showing(p->scene);obs_source_release(p->scene);}
     obs_enter_graphics();
-    gs_texrender_destroy(p->render);gs_stagesurface_destroy(p->stage);
+    for(unsigned i=0;i<2;i++)gs_texrender_destroy(p->render[i]);gs_stagesurface_destroy(p->stage);
     obs_leave_graphics();
     pthread_mutex_destroy(&p->lock);free(p->pixels);free(p);
 }

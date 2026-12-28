@@ -176,6 +176,7 @@ pub fn send(command: Value, origin: &str) -> Value {
             Some(
                 "status"
                     | "audio_mixer"
+                    | "audio_monitoring_devices"
                     | "scenes"
                     | "devices"
                     | "encoders"
@@ -219,6 +220,7 @@ pub(crate) fn tool(
             | "save_audio_mixer"
             | "load_audio_mixer"
             | "remove_audio_input"
+            | "remove_audio_filter"
             | "remove_scene"
             | "remove_source"
             | "remove_layer"
@@ -270,30 +272,31 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "save_audio_mixer",
-            "Guarda audio-mixer.json v1 separado de escenas v3 y perfiles. No persiste desconexiones runtime ni medidores.",
+            "Guarda audio-mixer.json (v1/v2 sin cambios; v3 cuando hay filtros, ruteo, monitor o pulso) separado de escenas v3 y perfiles. No persiste desconexiones runtime ni medidores.",
             json!({}),
             &[],
             false,
         ),
         tool(
             "load_audio_mixer",
-            "Restaura explícitamente el mezclador v1/v2 mientras idle; reutiliza capturas presentes y conserva entradas ausentes en estado failed.",
+            "Restaura explícitamente el mezclador v1/v2/v3 mientras idle; reutiliza capturas presentes y conserva entradas ausentes en estado failed.",
             json!({}),
             &[],
             false,
         ),
         tool(
             "audio_mixer",
-            "Mezclador global compartido: canales, ganancia/mute, peak/RMS post-fader/pre-mute y suma final pre-clamp. Monitoring desactivado.",
+            "Mezclador global compartido: canales, ganancia/mute, peak/RMS post-filtros/post-fader/pre-mute y suma final pre-clamp. Incluye cadena de filtros por canal con reducción de ganancia, sincronía, balance, mono, pistas y monitorización; meter_points dice dónde mide cada medidor.",
             json!({}),
             &[],
             true,
         ),
         tool(
             "add_audio_input",
-            "Añade micrófono por UID, tono o captura SCK explícita de aplicación/display principal del inventario. Reutiliza identidad; rechaza escritorio más aplicación. Requiere salidas detenidas y permisos existentes; no concede permisos.",
+            "Añade micrófono por UID, tono, pulso de prueba o captura SCK explícita de aplicación/display principal del inventario. Reutiliza identidad; rechaza escritorio más aplicación. Requiere salidas detenidas y permisos existentes; no concede permisos.",
             json!({"name":{"type":"string","minLength":1,"maxLength":80},"source":{"oneOf":[
                 {"type":"object","properties":{"kind":{"const":"tone"}},"required":["kind"],"additionalProperties":false},
+                {"type":"object","properties":{"kind":{"const":"pulse"}},"required":["kind"],"additionalProperties":false},
                 {"type":"object","properties":{"kind":{"const":"microphone"},"device_id":{"type":"string","minLength":1,"maxLength":511}},"required":["kind","device_id"],"additionalProperties":false},
                 {"type":"object","properties":{"kind":{"const":"system_application"},"bundle_id":{"type":"string","minLength":1,"maxLength":255}},"required":["kind","bundle_id"],"additionalProperties":false},
                 {"type":"object","properties":{"kind":{"const":"system_desktop"},"display_uuid":{"type":"string","pattern":"^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"}},"required":["kind","display_uuid"],"additionalProperties":false}
@@ -718,6 +721,7 @@ pub fn tools() -> Vec<Value> {
     }
     result.extend(crate::core::overlays::protocol::tools());
     result.extend(crate::core::studio_extras::tools());
+    result.extend(crate::core::audio::processing::tools());
     result.extend([
         tool("memory_diagnostics", "Diagnóstico de memoria del propio proceso, solo bajo demanda; no inspecciona otras aplicaciones.", json!({}), &[], true),
         tool("creator_packs", "Estado compartido del plan e instalación local de Creator Packs. No instala ni descarga contenido.", json!({}), &[], true),

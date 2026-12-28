@@ -1,6 +1,9 @@
 //! Global audio ownership; independent of project v3 and output profiles v1.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+#[path = "audio_processing.rs"]
+pub mod processing;
+use processing::{AudioProcessing, MonitoringDevice};
 
 pub const MAX_INPUTS: usize = 8;
 pub const MIN_GAIN_DB: f32 = -60.0;
@@ -13,6 +16,9 @@ pub enum AudioSource {
     Microphone { device_id: String },
     SystemApplication { bundle_id: String },
     SystemDesktop { display_uuid: String },
+    /// Second controlled fixture: 1 kHz at −12 dBFS, one second on, one off.
+    /// It exists so ducking and gating can be exercised without a microphone.
+    Pulse,
 }
 impl AudioSource {
     /// System sources never impersonate a microphone UID.
@@ -20,7 +26,7 @@ impl AudioSource {
         match self {
             Self::Tone => Some("tone"),
             Self::Microphone { device_id } => Some(device_id),
-            Self::SystemApplication { .. } | Self::SystemDesktop { .. } => None,
+            Self::SystemApplication { .. } | Self::SystemDesktop { .. } | Self::Pulse => None,
         }
     }
     /// Stable FFI discriminants; these are not OBS plugin IDs.
@@ -30,6 +36,7 @@ impl AudioSource {
             Self::Microphone { .. } => 1,
             Self::SystemApplication { .. } => 2,
             Self::SystemDesktop { .. } => 3,
+            Self::Pulse => 4,
         }
     }
     pub fn native_target(&self) -> &str {
@@ -38,6 +45,7 @@ impl AudioSource {
             Self::Microphone { device_id } => device_id,
             Self::SystemApplication { bundle_id } => bundle_id,
             Self::SystemDesktop { display_uuid } => display_uuid,
+            Self::Pulse => "pulse",
         }
     }
     pub fn is_system(&self) -> bool {
@@ -98,6 +106,9 @@ pub struct AudioInput {
     pub source: AudioSource,
     pub gain_db: f32,
     pub muted: bool,
+    /// Mixer v3. Omitted while default, so v1/v2 documents keep their shape.
+    #[serde(default, skip_serializing_if = "AudioProcessing::is_default")]
+    pub processing: AudioProcessing,
 }
 pub fn validate_gain(gain: f32) -> anyhow::Result<()> {
     anyhow::ensure!(
@@ -112,6 +123,9 @@ pub struct AudioStore {
     pub version: u32,
     pub next_id: u64,
     pub inputs: Vec<AudioInput>,
+    /// Mixer v3. Absent means the system default output device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitoring_device: Option<MonitoringDevice>,
 }
 impl Default for AudioStore {
     fn default() -> Self {
@@ -119,6 +133,7 @@ impl Default for AudioStore {
             version: 1,
             next_id: 1,
             inputs: vec![],
+            monitoring_device: None,
         }
     }
 }
@@ -135,7 +150,18 @@ impl AudioStore {
         Ok(store)
     }
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(matches!(self.version, 1 | 2), "AUDIO_VERSION_UNSUPPORTED");
+        anyhow::ensure!(
+            matches!(self.version, 1 | 2 | 3),
+            "AUDIO_VERSION_UNSUPPORTED"
+        );
+        if let Some(device) = &self.monitoring_device {
+            anyhow::ensure!(
+                self.version >= 3,
+                "AUDIO_VERSION_UNSUPPORTED: monitoring device requires mixer v3"
+            );
+            device.validate()?;
+        }
+        let input_ids: BTreeSet<&str> = self.inputs.iter().map(|i| i.id.as_str()).collect();
         anyhow::ensure!(self.inputs.len() <= MAX_INPUTS, "AUDIO_INPUT_LIMIT");
         anyhow::ensure!(
             self.next_id > 0 && self.next_id < u64::MAX,
@@ -162,6 +188,12 @@ impl AudioStore {
                 self.version >= 2 || !input.source.is_system(),
                 "AUDIO_VERSION_UNSUPPORTED: system sources require mixer v2"
             );
+            anyhow::ensure!(
+                self.version >= 3
+                    || (input.source != AudioSource::Pulse && input.processing.is_default()),
+                "AUDIO_VERSION_UNSUPPORTED: filters, routing and the pulse fixture require mixer v3"
+            );
+            input.processing.validate(&input.id, &input_ids)?;
             validate_gain(input.gain_db)?;
             anyhow::ensure!(devices.insert(&input.source), "AUDIO_DEVICE_DUPLICATE");
         }
@@ -195,8 +227,10 @@ impl AudioStore {
         anyhow::ensure!(self.inputs.len() < MAX_INPUTS, "AUDIO_INPUT_LIMIT");
         anyhow::ensure!(self.next_id < u64::MAX - 1, "AUDIO_INPUT_LIMIT");
         let id = format!("audio-{}", self.next_id);
-        if source.is_system() {
-            self.version = 2;
+        if source == AudioSource::Pulse {
+            self.version = 3;
+        } else if source.is_system() {
+            self.version = self.version.max(2);
         }
         self.next_id += 1;
         self.inputs.push(AudioInput {
@@ -205,6 +239,7 @@ impl AudioStore {
             source,
             gain_db: -6.0,
             muted: false,
+            processing: AudioProcessing::default(),
         });
         Ok(id)
     }
@@ -319,6 +354,9 @@ pub struct AudioInputRuntime {
     /// Last identity observation; retained after failure, not a reconnect grant.
     #[serde(default)]
     pub application_identity: Option<ApplicationIdentityObservation>,
+    /// Native filter chain and its per-filter meters; absent without a capture.
+    #[serde(default)]
+    pub processing: Option<processing::ProcessingRuntime>,
 }
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct AudioRuntime {
@@ -460,7 +498,7 @@ mod tests {
             serde_json::from_slice::<AudioStore>(&serialized).unwrap(),
             store
         );
-        store.version = 3;
+        store.version = 4;
         assert!(store.validate().is_err());
         store.version = 1;
         store.next_id = 1;
@@ -533,6 +571,7 @@ mod tests {
             issue: None,
             levels: AudioLevels::default(),
             application_identity: None,
+            processing: None,
         });
         assert!(runtime.ready());
         runtime.mix.clipped_blocks = 4;
@@ -597,6 +636,7 @@ mod tests {
                 source: second,
                 gain_db: -6.0,
                 muted: true,
+                processing: AudioProcessing::default(),
             });
             store.next_id = 3;
             assert!(
@@ -673,6 +713,7 @@ mod tests {
             phase: AudioPhase::AwaitingAudio,
             issue: Some(AudioIssueCode::SystemAudioNoSamples),
             application_identity: None,
+            processing: None,
             levels: AudioLevels {
                 stale: true,
                 ..AudioLevels::default()
@@ -718,11 +759,177 @@ mod tests {
                 phase: AudioPhase::Failed,
                 issue: Some(issue),
                 application_identity: None,
+                processing: None,
                 levels: AudioLevels::default(),
             }],
             ..AudioRuntime::default()
         };
         assert!(!runtime.ready());
         assert_eq!(runtime.issues()[0].severity, "error");
+    }
+    const V1_DOCUMENT: &str = r#"{"version":1,"next_id":3,"inputs":[
+        {"id":"audio-1","name":"Tone","source":{"kind":"tone"},"gain_db":-6.0,"muted":false},
+        {"id":"audio-2","name":"Mic","source":{"kind":"microphone","device_id":"uid-1"},"gain_db":3.5,"muted":true}]}"#;
+    const V2_DOCUMENT: &str = r#"{"version":2,"next_id":3,"inputs":[
+        {"id":"audio-1","name":"Tone","source":{"kind":"tone"},"gain_db":-6.0,"muted":false},
+        {"id":"audio-2","name":"App","source":{"kind":"system_application","bundle_id":"local.motive.audiofixture"},"gain_db":0.0,"muted":false}]}"#;
+
+    #[test]
+    fn v1_and_v2_documents_load_unchanged_and_save_in_their_own_shape() {
+        for (document, version) in [(V1_DOCUMENT, 1), (V2_DOCUMENT, 2)] {
+            let store = AudioStore::parse(document.as_bytes()).unwrap();
+            assert_eq!(store.version, version);
+            assert!(store.monitoring_device.is_none());
+            assert!(store.inputs.iter().all(|i| i.processing.is_default()));
+            // Saving an untouched legacy mixer writes no v3 key at all.
+            let original: serde_json::Value = serde_json::from_str(document).unwrap();
+            assert_eq!(serde_json::to_value(&store).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn first_processing_change_migrates_to_v3_and_round_trips() {
+        use processing::{AudioFilterKind, Monitoring, ProcessingCommand};
+        let mut store = AudioStore::parse(V2_DOCUMENT.as_bytes()).unwrap();
+        for command in [
+            ProcessingCommand::AddAudioFilter {
+                input_id: "audio-1".into(),
+                filter: AudioFilterKind::default_for("noise_gate").unwrap(),
+            },
+            ProcessingCommand::AddAudioFilter {
+                input_id: "audio-1".into(),
+                filter: AudioFilterKind::Compressor {
+                    ratio: 4.,
+                    threshold_db: -24.,
+                    attack_ms: 6,
+                    release_ms: 120,
+                    output_gain_db: 2.,
+                    sidechain_input_id: Some("audio-2".into()),
+                },
+            },
+            ProcessingCommand::SetAudioSyncOffset {
+                input_id: "audio-2".into(),
+                offset_ms: 120,
+            },
+            ProcessingCommand::SetAudioMonitoring {
+                input_id: "audio-2".into(),
+                monitoring: Monitoring::MonitorAndOutput,
+            },
+        ] {
+            store.apply_processing(command).unwrap();
+        }
+        assert_eq!(store.version, 3);
+        store.monitoring_device = Some(MonitoringDevice {
+            id: "BuiltInSpeakerDevice".into(),
+            name: "MacBook Pro Speakers".into(),
+        });
+        // System sources remain valid in v3 and adding one never demotes it.
+        store
+            .add(
+                "Other".into(),
+                AudioSource::SystemApplication {
+                    bundle_id: "local.motive.secondfixture".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(store.version, 3);
+        let bytes = serde_json::to_vec_pretty(&store).unwrap();
+        let restored = AudioStore::parse(&bytes).unwrap();
+        assert_eq!(restored, store);
+        assert_eq!(restored.inputs[0].processing.filters.len(), 2);
+        assert_eq!(restored.inputs[1].processing.sync_offset_ms, 120);
+        // The untouched third input still serializes without a processing key.
+        let value = serde_json::to_value(&store).unwrap();
+        assert!(value["inputs"][2].get("processing").is_none());
+        assert!(value["inputs"][0]["processing"]["filters"][1]["filter"]["sidechain_input_id"] == "audio-2");
+    }
+
+    #[test]
+    fn legacy_versions_reject_v3_content_instead_of_reading_it_silently() {
+        let v3: serde_json::Value = {
+            let mut store = AudioStore::parse(V1_DOCUMENT.as_bytes()).unwrap();
+            store
+                .apply_processing(processing::ProcessingCommand::SetAudioMono {
+                    input_id: "audio-1".into(),
+                    mono: true,
+                })
+                .unwrap();
+            serde_json::to_value(&store).unwrap()
+        };
+        AudioStore::parse(&serde_json::to_vec(&v3).unwrap()).unwrap();
+        for version in [1, 2] {
+            let mut document = v3.clone();
+            document["version"] = serde_json::json!(version);
+            assert!(
+                AudioStore::parse(&serde_json::to_vec(&document).unwrap())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("AUDIO_VERSION_UNSUPPORTED")
+            );
+        }
+        let mut device: serde_json::Value = serde_json::from_str(V2_DOCUMENT).unwrap();
+        device["monitoring_device"] = serde_json::json!({"id":"uid","name":"Out"});
+        assert!(AudioStore::parse(&serde_json::to_vec(&device).unwrap()).is_err());
+        let mut pulse: serde_json::Value = serde_json::from_str(V2_DOCUMENT).unwrap();
+        pulse["inputs"][0]["source"] = serde_json::json!({"kind":"pulse"});
+        assert!(AudioStore::parse(&serde_json::to_vec(&pulse).unwrap()).is_err());
+        pulse["version"] = serde_json::json!(3);
+        AudioStore::parse(&serde_json::to_vec(&pulse).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn v3_documents_are_validated_whole_before_use() {
+        use processing::{AudioFilterKind, ProcessingCommand};
+        let mut store = AudioStore::parse(V1_DOCUMENT.as_bytes()).unwrap();
+        for kind in ["gain", "limiter"] {
+            store
+                .apply_processing(ProcessingCommand::AddAudioFilter {
+                    input_id: "audio-1".into(),
+                    filter: AudioFilterKind::default_for(kind).unwrap(),
+                })
+                .unwrap();
+        }
+        let valid = serde_json::to_value(&store).unwrap();
+        let filters = |v: &mut serde_json::Value| v["inputs"][0]["processing"].take();
+        let mutations: [(&str, fn(&mut serde_json::Value)); 9] = [
+            ("duplicate id", |p| p["filters"][1]["id"] = "filter-1".into()),
+            ("id beyond counter", |p| p["filters"][1]["id"] = "filter-3".into()),
+            ("non canonical id", |p| p["filters"][0]["id"] = "filter-01".into()),
+            ("plugin kind", |p| p["filters"][0]["filter"]["kind"] = "vst".into()),
+            ("out of range", |p| p["filters"][0]["filter"]["gain_db"] = 31.into()),
+            ("raw settings", |p| p["filters"][0]["settings"] = serde_json::json!({"db":3})),
+            ("balance", |p| p["balance"] = 2.into()),
+            ("tracks", |p| p["tracks"] = serde_json::json!([1, 9])),
+            ("missing field", |p| {
+                p.as_object_mut().unwrap().remove("mono");
+            }),
+        ];
+        for (name, mutate) in mutations {
+            let mut document = valid.clone();
+            let mut processing = filters(&mut document);
+            mutate(&mut processing);
+            document["inputs"][0]["processing"] = processing;
+            assert!(
+                AudioStore::parse(&serde_json::to_vec(&document).unwrap()).is_err(),
+                "{name}"
+            );
+        }
+        let mut dangling = valid.clone();
+        dangling["inputs"][1]["processing"] = serde_json::json!({
+            "filters":[{"id":"filter-1","enabled":true,"filter":{"kind":"compressor","ratio":4.0,
+                "threshold_db":-18.0,"attack_ms":6,"release_ms":60,"output_gain_db":0.0,
+                "sidechain_input_id":"audio-9"}}],
+            "next_filter_id":2,"sync_offset_ms":0,"mono":false,"balance":0.5,
+            "monitoring":"off","tracks":[1]});
+        assert!(
+            AudioStore::parse(&serde_json::to_vec(&dangling).unwrap())
+                .unwrap_err()
+                .to_string()
+                .contains("AUDIO_SIDECHAIN_NOT_FOUND")
+        );
+        dangling["inputs"][1]["processing"]["filters"][0]["filter"]["sidechain_input_id"] =
+            "audio-1".into();
+        AudioStore::parse(&serde_json::to_vec(&dangling).unwrap()).unwrap();
+        AudioStore::parse(&serde_json::to_vec(&valid).unwrap()).unwrap();
     }
 }

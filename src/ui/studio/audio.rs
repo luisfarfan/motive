@@ -5,8 +5,14 @@ use crate::core::audio::{
 };
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use std::collections::BTreeMap;
+#[path = "audio_filters.rs"]
+mod filters;
 #[derive(Default)]
 pub(super) struct MixerUi {
+    // H23: the channel whose Filtros section is open, and the output-device
+    // inventory, which only an explicit button refreshes.
+    filters_open: Option<String>,
+    monitoring_devices: Option<Value>,
     controls: BTreeMap<String, GainControl>,
     // Read-only inventory snapshot. Only an explicit button updates it; render
     // and the 33 ms studio loop must never enumerate ScreenCaptureKit targets.
@@ -39,6 +45,7 @@ fn source_caption(source: &AudioSource) -> String {
         AudioSource::Microphone { .. } => "Micrófono".into(),
         AudioSource::SystemApplication { bundle_id } => format!("Aplicación · {bundle_id}"),
         AudioSource::SystemDesktop { display_uuid } => format!("Escritorio · {display_uuid}"),
+        AudioSource::Pulse => "Pulso de prueba · 1 kHz · 1 s sí / 1 s no".into(),
     }
 }
 fn phase_caption(phase: &str) -> &'static str {
@@ -355,7 +362,40 @@ impl Studio {
                                             gain_db: 0.,
                                         },
                                         cx,
-                                    )),
+                                    ))
+                                    .child({
+                                        let open = id.clone();
+                                        let count = input.processing.filters.len();
+                                        quiet(
+                                            SharedString::from(format!("filters-{id}")),
+                                            if count == 0 {
+                                                "Filtros".to_owned()
+                                            } else {
+                                                format!("Filtros · {count}")
+                                            },
+                                        )
+                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                            v.mixer_ui.filters_open = Some(open.clone());
+                                            v.panel = Some(Panel::Audio);
+                                            cx.notify();
+                                        }))
+                                    }),
+                            )
+                            .when_some(
+                                native.and_then(filters::strongest_reduction),
+                                |d, reduction| {
+                                    d.child(
+                                        label(
+                                            if reduction >= 120. {
+                                                "Filtros · puerta cerrada".to_owned()
+                                            } else {
+                                                format!("Filtros · reducción {reduction:.1} dB")
+                                            },
+                                            p.secondary,
+                                        )
+                                        .text_size(px(10.)),
+                                    )
+                                },
                             )
                     })),
             )
@@ -367,6 +407,82 @@ impl Studio {
                     .is_some_and(|a| a.iter().any(|issue| issue["severity"] != "info")),
                 |d| d.child(label("Mixer requiere atención · abre Audio", p.warn)),
             )
+    }
+    /// Global output device for monitored channels. Enumeration is explicit.
+    fn monitoring_device_group(&self, mixer: &Value, cx: &mut Context<Self>) -> Div {
+        use crate::core::audio::processing::ProcessingCommand;
+        let p = Palette::new(self.dark);
+        let selected = mixer["monitoring_state"]["selected"]["id"].as_str();
+        let mut group = property_group("Dispositivo de monitorización", p)
+            .child(label(
+                match mixer["monitoring_state"]["selected"]["name"].as_str() {
+                    Some(name) => format!("Elegido · {name}"),
+                    None => "Elegido · salida predeterminada del sistema".into(),
+                },
+                p.secondary,
+            ))
+            .child(
+                quiet(
+                    "monitoring-devices-refresh",
+                    if self.mixer_ui.monitoring_devices.is_some() {
+                        "Actualizar dispositivos de salida"
+                    } else {
+                        "Consultar dispositivos de salida"
+                    },
+                )
+                .on_click(cx.listener(|v, _, _, cx| {
+                    v.mixer_ui.monitoring_devices =
+                        Some(v.production.engine.audio_monitoring_devices());
+                    cx.notify();
+                })),
+            );
+        if let Some(inventory) = &self.mixer_ui.monitoring_devices {
+            if inventory["available"] != true {
+                group = group.child(label(
+                    "Este motor no ofrece monitorización de audio.",
+                    p.warn,
+                ));
+            }
+            let devices = inventory["devices"].as_array().cloned().unwrap_or_default();
+            if selected.is_some_and(|id| !devices.iter().any(|d| d["id"] == id)) {
+                group = group.child(label(
+                    "El dispositivo elegido no está conectado. La monitorización queda apagada hasta que vuelva o elijas otro.",
+                    p.warn,
+                ));
+            }
+            group = group
+                .child(
+                    self.action(
+                        "monitoring-device-default",
+                        "Salida predeterminada del sistema",
+                        Command::AudioProcessing(ProcessingCommand::SetAudioMonitoringDevice {
+                            device_id: None,
+                        }),
+                        cx,
+                    )
+                    .selected(selected.is_none()),
+                )
+                .children(devices.iter().enumerate().filter_map(|(i, device)| {
+                    let id = device["id"].as_str()?;
+                    Some(
+                        self.action(
+                            ("monitoring-device", i),
+                            input_name(device["name"].as_str()?, "Salida de audio"),
+                            Command::AudioProcessing(
+                                ProcessingCommand::SetAudioMonitoringDevice {
+                                    device_id: Some(id.to_owned()),
+                                },
+                            ),
+                            cx,
+                        )
+                        .selected(selected == Some(id)),
+                    )
+                }));
+        }
+        group.child(label(
+            "Solo suenan los canales con monitorización activada. Usa auriculares para no realimentar el micrófono.",
+            p.muted,
+        ))
     }
     pub(super) fn mixer_settings(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::new(self.dark);
@@ -383,7 +499,7 @@ impl Studio {
             .any(|i| matches!(i.source, AudioSource::SystemApplication { .. }));
         let mut content = col().gap(px(10.))
             .child(label("Entradas globales · P: peak / R: RMS · dBFS · post-fader / pre-mute", p.secondary))
-            .child(label("El audio continúa al cambiar de escena. Monitoreo audible desactivado.", p.muted))
+            .child(label("El audio continúa al cambiar de escena. Cada canal tiene sus filtros, sincronía y monitorización.", p.muted))
             .when(busy, |d| d.child(label("Detén las salidas para añadir, eliminar o restaurar entradas. Ganancia, mute y recuperación siguen disponibles.", p.secondary)))
             .child(quiet("microphone-permission", "Revisar permiso de micrófono").on_click(cx.listener(|v, _, _, cx| {
                 v.production.engine.request_permission(1);
@@ -392,6 +508,8 @@ impl Studio {
             })))
             .child(self.action("add-tone", "Añadir tono de prueba", Command::AddAudioInput { name: "Tono de prueba".into(), source: AudioSource::Tone }, cx)
                 .disabled(busy || full && !inputs.iter().any(|i| i.source == AudioSource::Tone)))
+            .child(self.action("add-pulse", "Añadir pulso de prueba", Command::AddAudioInput { name: "Pulso de prueba".into(), source: AudioSource::Pulse }, cx)
+                .disabled(busy || full && !inputs.iter().any(|i| i.source == AudioSource::Pulse)))
             .children(self.devices["audio"].as_array().into_iter().flatten().enumerate().filter_map(|(i, device)| {
                 let name = device["name"].as_str()?;
                 let source = AudioSource::Microphone { device_id: device["id"].as_str()?.into() };
@@ -464,8 +582,21 @@ impl Studio {
                     .child(row().flex_wrap()
                         .child(self.action(("disconnect-audio", i), "Desconectar…", Command::DisconnectAudioInput { input_id: input.id.clone() }, cx))
                         .child(self.action(("reconnect-audio", i), "Reconectar", Command::ReconnectAudioInput { input_id: input.id.clone() }, cx))
-                        .child(self.action(("remove-audio", i), "Eliminar…", Command::RemoveAudioInput { input_id: input.id.clone() }, cx).disabled(busy)))
+                        .child(self.action(("remove-audio", i), "Eliminar…", Command::RemoveAudioInput { input_id: input.id.clone() }, cx).disabled(busy))
+                        .child({
+                            let open = self.mixer_ui.filters_open.as_deref() == Some(input.id.as_str());
+                            let id = input.id.clone();
+                            quiet(("filters-toggle", i), if open { "Ocultar filtros" } else { "Filtros, sincronía y monitor" })
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.mixer_ui.filters_open = (!open).then(|| id.clone());
+                                    cx.notify();
+                                }))
+                        }))
+                    .when(self.mixer_ui.filters_open.as_deref() == Some(input.id.as_str()), |d| {
+                        d.child(self.filters_panel(input, &inputs, runtime, cx))
+                    })
             }))
+            .child(self.monitoring_device_group(&m, cx))
             .children(m["issues"].as_array().into_iter().flatten().map(|issue| {
                 let input_id = issue["input_id"].as_str();
                 let name = inputs.iter().find(|input| Some(input.id.as_str()) == input_id).map(|i| i.name.as_str()).unwrap_or("Master");

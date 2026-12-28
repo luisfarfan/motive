@@ -1,0 +1,1634 @@
+{
+ "ok": true,
+ "cases": [
+  {
+   "name": "reference",
+   "path": "<worktree>/var/recordings/motive-1798469588341989.mkv",
+   "chain": [],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.274
+    ],
+    "ch1": {
+     "peak_dbfs": -23.974726,
+     "rms_dbfs": -27.013479
+    },
+    "ch2": {
+     "peak_dbfs": -23.974726,
+     "rms_dbfs": -27.013479
+    },
+    "overall": {
+     "peak_dbfs": -23.974726,
+     "rms_dbfs": -27.013479
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -24.0,
+     -24.0
+    ],
+    "filters": []
+   },
+   "expected_rms_dbfs": -27.010299956639813,
+   "tolerance_db": 0.3,
+   "note": null,
+   "ok": true
+  },
+  {
+   "name": "gain_plus_12",
+   "path": "<worktree>/var/recordings/motive-1798469594346898.mkv",
+   "chain": [
+    {
+     "kind": "gain",
+     "gain_db": 12
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.3
+    ],
+    "ch1": {
+     "peak_dbfs": -11.965093,
+     "rms_dbfs": -15.013355
+    },
+    "ch2": {
+     "peak_dbfs": -11.965093,
+     "rms_dbfs": -15.013355
+    },
+    "overall": {
+     "peak_dbfs": -11.965093,
+     "rms_dbfs": -15.013355
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -11.999999046325684,
+     -11.999999046325684
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "gain",
+      "input_rms_dbfs": [
+       -27.043989181518555,
+       -27.043989181518555
+      ],
+      "output_rms_dbfs": [
+       -15.043988227844238,
+       -15.043988227844238
+      ],
+      "output_peak_dbfs": [
+       -11.999999046325684,
+       -11.999999046325684
+      ],
+      "gain_reduction_db": null
+     }
+    ]
+   },
+   "expected_rms_dbfs": -15.010299956639813,
+   "tolerance_db": 0.3,
+   "note": null,
+   "ok": true
+  },
+  {
+   "name": "gain_plus_20_no_limiter",
+   "path": "<worktree>/var/recordings/motive-1798469600379236.mkv",
+   "chain": [
+    {
+     "kind": "gain",
+     "gain_db": 20
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.3
+    ],
+    "ch1": {
+     "peak_dbfs": -3.833413,
+     "rms_dbfs": -7.022313
+    },
+    "ch2": {
+     "peak_dbfs": -3.833413,
+     "rms_dbfs": -7.022313
+    },
+    "overall": {
+     "peak_dbfs": -3.833413,
+     "rms_dbfs": -7.022313
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -3.999999761581421,
+     -3.999999761581421
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "gain",
+      "input_rms_dbfs": [
+       -27.033803939819336,
+       -27.033803939819336
+      ],
+      "output_rms_dbfs": [
+       -7.033802032470703,
+       -7.033802032470703
+      ],
+      "output_peak_dbfs": [
+       -3.999999761581421,
+       -3.999999761581421
+      ],
+      "gain_reduction_db": null
+     }
+    ]
+   },
+   "expected_rms_dbfs": -7.0102999566398125,
+   "tolerance_db": 0.3,
+   "note": null,
+   "ok": true
+  },
+  {
+   "name": "limiter_ceiling_minus_10",
+   "path": "<worktree>/var/recordings/motive-1798469606407727.mkv",
+   "chain": [
+    {
+     "kind": "gain",
+     "gain_db": 20
+    },
+    {
+     "kind": "limiter",
+     "threshold_db": -10,
+     "release_ms": 60
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.274
+    ],
+    "ch1": {
+     "peak_dbfs": -9.750499,
+     "rms_dbfs": -13.006068
+    },
+    "ch2": {
+     "peak_dbfs": -9.750499,
+     "rms_dbfs": -13.006068
+    },
+    "overall": {
+     "peak_dbfs": -9.750499,
+     "rms_dbfs": -13.006068
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -9.999998092651367,
+     -9.999998092651367
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "gain",
+      "input_rms_dbfs": [
+       -27.03380966186523,
+       -27.03380966186523
+      ],
+      "output_rms_dbfs": [
+       -7.033809661865234,
+       -7.033809661865234
+      ],
+      "output_peak_dbfs": [
+       -3.999999761581421,
+       -3.999999761581421
+      ],
+      "gain_reduction_db": null
+     },
+     {
+      "id": "filter-2",
+      "kind": "limiter",
+      "input_rms_dbfs": [
+       -7.033809661865234,
+       -7.033809661865234
+      ],
+      "output_rms_dbfs": [
+       -13.00637149810791,
+       -13.00637149810791
+      ],
+      "output_peak_dbfs": [
+       -9.999999046325684,
+       -9.999999046325684
+      ],
+      "gain_reduction_db": 5.972561836242676
+     }
+    ]
+   },
+   "expected_rms_dbfs": -13.01,
+   "tolerance_db": 0.3,
+   "note": "-4 dBFS peak into a -10 dBFS ceiling",
+   "ok": true
+  },
+  {
+   "name": "limiter_first_then_gain",
+   "path": "<worktree>/var/recordings/motive-1798469612309296.mkv",
+   "chain": [
+    {
+     "kind": "limiter",
+     "threshold_db": -10,
+     "release_ms": 60
+    },
+    {
+     "kind": "gain",
+     "gain_db": 20
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.3
+    ],
+    "ch1": {
+     "peak_dbfs": -3.87514,
+     "rms_dbfs": -7.018752
+    },
+    "ch2": {
+     "peak_dbfs": -3.87514,
+     "rms_dbfs": -7.018752
+    },
+    "overall": {
+     "peak_dbfs": -3.87514,
+     "rms_dbfs": -7.018752
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -3.999999761581421,
+     -3.999999761581421
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "limiter",
+      "input_rms_dbfs": [
+       -27.0338134765625,
+       -27.0338134765625
+      ],
+      "output_rms_dbfs": [
+       -27.0338134765625,
+       -27.0338134765625
+      ],
+      "output_peak_dbfs": [
+       -24.0,
+       -24.0
+      ],
+      "gain_reduction_db": 0.0
+     },
+     {
+      "id": "filter-2",
+      "kind": "gain",
+      "input_rms_dbfs": [
+       -27.0338134765625,
+       -27.0338134765625
+      ],
+      "output_rms_dbfs": [
+       -7.033812999725342,
+       -7.033812999725342
+      ],
+      "output_peak_dbfs": [
+       -3.999999761581421,
+       -3.999999761581421
+      ],
+      "gain_reduction_db": null
+     }
+    ]
+   },
+   "expected_rms_dbfs": -7.0102999566398125,
+   "tolerance_db": 0.3,
+   "note": "same filters, other order: the chain order is real",
+   "ok": true
+  },
+  {
+   "name": "gain_bypassed",
+   "path": "<worktree>/var/recordings/motive-1798469618258306.mkv",
+   "chain": [
+    {
+     "kind": "gain",
+     "gain_db": 12
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.274
+    ],
+    "ch1": {
+     "peak_dbfs": -23.963758,
+     "rms_dbfs": -27.015445
+    },
+    "ch2": {
+     "peak_dbfs": -23.963758,
+     "rms_dbfs": -27.015445
+    },
+    "overall": {
+     "peak_dbfs": -23.963758,
+     "rms_dbfs": -27.015445
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -24.0,
+     -24.0
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "gain",
+      "input_rms_dbfs": [
+       -27.0338077545166,
+       -27.0338077545166
+      ],
+      "output_rms_dbfs": [
+       -27.0338077545166,
+       -27.0338077545166
+      ],
+      "output_peak_dbfs": [
+       -24.0,
+       -24.0
+      ],
+      "gain_reduction_db": null
+     }
+    ]
+   },
+   "expected_rms_dbfs": -27.010299956639813,
+   "tolerance_db": 0.3,
+   "note": null,
+   "ok": true
+  },
+  {
+   "name": "gate_closed_below_threshold",
+   "path": "<worktree>/var/recordings/motive-1798469624195759.mkv",
+   "chain": [
+    {
+     "kind": "noise_gate",
+     "attack_ms": 25,
+     "hold_ms": 200,
+     "release_ms": 150,
+     "open_threshold_db": -20,
+     "close_threshold_db": -26
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.274
+    ],
+    "ch1": {
+     "peak_dbfs": -Infinity,
+     "rms_dbfs": -Infinity
+    },
+    "ch2": {
+     "peak_dbfs": -Infinity,
+     "rms_dbfs": -Infinity
+    },
+    "overall": {
+     "peak_dbfs": -Infinity,
+     "rms_dbfs": -Infinity
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     null,
+     null
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "noise_gate",
+      "input_rms_dbfs": [
+       -27.103534698486328,
+       -27.103534698486328
+      ],
+      "output_rms_dbfs": [
+       null,
+       null
+      ],
+      "output_peak_dbfs": [
+       null,
+       null
+      ],
+      "gain_reduction_db": 120.0
+     }
+    ]
+   },
+   "expected_rms_dbfs": null,
+   "tolerance_db": 0,
+   "note": "tone peaks at -24 dBFS, gate opens at -20",
+   "ok": true
+  },
+  {
+   "name": "gate_open_above_threshold",
+   "path": "<worktree>/var/recordings/motive-1798469630333175.mkv",
+   "chain": [
+    {
+     "kind": "noise_gate",
+     "attack_ms": 25,
+     "hold_ms": 200,
+     "release_ms": 150,
+     "open_threshold_db": -30,
+     "close_threshold_db": -36
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.274
+    ],
+    "ch1": {
+     "peak_dbfs": -23.980407,
+     "rms_dbfs": -27.016592
+    },
+    "ch2": {
+     "peak_dbfs": -23.980407,
+     "rms_dbfs": -27.016592
+    },
+    "overall": {
+     "peak_dbfs": -23.980407,
+     "rms_dbfs": -27.016592
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -24.0,
+     -24.0
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "noise_gate",
+      "input_rms_dbfs": [
+       -27.04398727416992,
+       -27.04398727416992
+      ],
+      "output_rms_dbfs": [
+       -27.04398727416992,
+       -27.04398727416992
+      ],
+      "output_peak_dbfs": [
+       -24.0,
+       -24.0
+      ],
+      "gain_reduction_db": 0.0
+     }
+    ]
+   },
+   "expected_rms_dbfs": -27.010299956639813,
+   "tolerance_db": 0.3,
+   "note": null,
+   "ok": true
+  },
+  {
+   "name": "compressor_4_to_1_at_minus_24",
+   "path": "<worktree>/var/recordings/motive-1798469636344476.mkv",
+   "chain": [
+    {
+     "kind": "compressor",
+     "threshold_db": -30,
+     "attack_ms": 1,
+     "release_ms": 1000,
+     "output_gain_db": 0,
+     "sidechain_input_id": null,
+     "ratio": 4
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.317
+    ],
+    "ch1": {
+     "peak_dbfs": -28.418291,
+     "rms_dbfs": -31.472599
+    },
+    "ch2": {
+     "peak_dbfs": -28.418291,
+     "rms_dbfs": -31.472599
+    },
+    "overall": {
+     "peak_dbfs": -28.418291,
+     "rms_dbfs": -31.472599
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -28.454280853271484,
+     -28.454280853271484
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "compressor",
+      "input_rms_dbfs": [
+       -27.04398727416992,
+       -27.04398727416992
+      ],
+      "output_rms_dbfs": [
+       -31.497743606567383,
+       -31.497743606567383
+      ],
+      "output_peak_dbfs": [
+       -28.454280853271484,
+       -28.454280853271484
+      ],
+      "gain_reduction_db": 4.453755855560303
+     }
+    ]
+   },
+   "expected_rms_dbfs": -31.510299956639813,
+   "tolerance_db": 0.5,
+   "note": "6 dB over threshold, 4:1 -> 4.5 dB reduction",
+   "ok": true
+  },
+  {
+   "name": "compressor_4_to_1_at_minus_12",
+   "path": "<worktree>/var/recordings/motive-1798469642602889.mkv",
+   "chain": [
+    {
+     "kind": "gain",
+     "gain_db": 12
+    },
+    {
+     "kind": "compressor",
+     "threshold_db": -30,
+     "attack_ms": 1,
+     "release_ms": 1000,
+     "output_gain_db": 0,
+     "sidechain_input_id": null,
+     "ratio": 4
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.295
+    ],
+    "ch1": {
+     "peak_dbfs": -25.42418,
+     "rms_dbfs": -28.47008
+    },
+    "ch2": {
+     "peak_dbfs": -25.42418,
+     "rms_dbfs": -28.47008
+    },
+    "overall": {
+     "peak_dbfs": -25.42418,
+     "rms_dbfs": -28.47008
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -25.454254150390625,
+     -25.454254150390625
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "gain",
+      "input_rms_dbfs": [
+       -26.933246612548828,
+       -26.933246612548828
+      ],
+      "output_rms_dbfs": [
+       -14.933246612548828,
+       -14.933246612548828
+      ],
+      "output_peak_dbfs": [
+       -11.999999046325684,
+       -11.999999046325684
+      ],
+      "gain_reduction_db": null
+     },
+     {
+      "id": "filter-2",
+      "kind": "compressor",
+      "input_rms_dbfs": [
+       -14.933246612548828,
+       -14.933246612548828
+      ],
+      "output_rms_dbfs": [
+       -28.387039184570312,
+       -28.387039184570312
+      ],
+      "output_peak_dbfs": [
+       -25.454254150390625,
+       -25.454254150390625
+      ],
+      "gain_reduction_db": 13.453792572021484
+     }
+    ]
+   },
+   "expected_rms_dbfs": -28.510299956639813,
+   "tolerance_db": 0.5,
+   "note": "18 dB over threshold, 4:1 -> 13.5 dB reduction",
+   "ok": true
+  },
+  {
+   "name": "compressor_2_to_1_at_minus_12",
+   "path": "<worktree>/var/recordings/motive-1798469648613664.mkv",
+   "chain": [
+    {
+     "kind": "gain",
+     "gain_db": 12
+    },
+    {
+     "kind": "compressor",
+     "threshold_db": -30,
+     "attack_ms": 1,
+     "release_ms": 1000,
+     "output_gain_db": 0,
+     "sidechain_input_id": null,
+     "ratio": 2
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.295
+    ],
+    "ch1": {
+     "peak_dbfs": -20.943581,
+     "rms_dbfs": -23.983812
+    },
+    "ch2": {
+     "peak_dbfs": -20.943581,
+     "rms_dbfs": -23.983812
+    },
+    "overall": {
+     "peak_dbfs": -20.943581,
+     "rms_dbfs": -23.983812
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -20.96951675415039,
+     -20.96951675415039
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "gain",
+      "input_rms_dbfs": [
+       -26.93324851989746,
+       -26.93324851989746
+      ],
+      "output_rms_dbfs": [
+       -14.933246612548828,
+       -14.933246612548828
+      ],
+      "output_peak_dbfs": [
+       -11.999999046325684,
+       -11.999999046325684
+      ],
+      "gain_reduction_db": null
+     },
+     {
+      "id": "filter-2",
+      "kind": "compressor",
+      "input_rms_dbfs": [
+       -14.933246612548828,
+       -14.933246612548828
+      ],
+      "output_rms_dbfs": [
+       -23.902442932128903,
+       -23.902442932128903
+      ],
+      "output_peak_dbfs": [
+       -20.96951675415039,
+       -20.96951675415039
+      ],
+      "gain_reduction_db": 8.969196319580078
+     }
+    ]
+   },
+   "expected_rms_dbfs": -24.010299956639813,
+   "tolerance_db": 0.5,
+   "note": "18 dB over threshold, 2:1 -> 9 dB reduction",
+   "ok": true
+  },
+  {
+   "name": "expander_below_threshold",
+   "path": "<worktree>/var/recordings/motive-1798469654728545.mkv",
+   "chain": [
+    {
+     "kind": "expander",
+     "ratio": 2,
+     "threshold_db": -20,
+     "attack_ms": 10,
+     "release_ms": 50,
+     "output_gain_db": 0,
+     "detector": "rms"
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.317
+    ],
+    "ch1": {
+     "peak_dbfs": -30.934879,
+     "rms_dbfs": -34.000348
+    },
+    "ch2": {
+     "peak_dbfs": -30.934879,
+     "rms_dbfs": -34.000348
+    },
+    "overall": {
+     "peak_dbfs": -30.934879,
+     "rms_dbfs": -34.000348
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -30.985097885131836,
+     -30.985097885131836
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "expander",
+      "input_rms_dbfs": [
+       -26.939393997192383,
+       -26.939393997192383
+      ],
+      "output_rms_dbfs": [
+       -33.92432403564453,
+       -33.92432403564453
+      ],
+      "output_peak_dbfs": [
+       -30.985097885131836,
+       -30.985097885131836
+      ],
+      "gain_reduction_db": 6.984928131103516
+     }
+    ]
+   },
+   "expected_rms_dbfs": null,
+   "tolerance_db": 0,
+   "note": "RMS -27 under a -20 threshold at 2:1: about 7 dB down",
+   "ok": true
+  },
+  {
+   "name": "expander_above_threshold",
+   "path": "<worktree>/var/recordings/motive-1798469661263932.mkv",
+   "chain": [
+    {
+     "kind": "gain",
+     "gain_db": 12
+    },
+    {
+     "kind": "expander",
+     "ratio": 2,
+     "threshold_db": -20,
+     "attack_ms": 10,
+     "release_ms": 50,
+     "output_gain_db": 0,
+     "detector": "rms"
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.274
+    ],
+    "ch1": {
+     "peak_dbfs": -11.747276,
+     "rms_dbfs": -15.011895
+    },
+    "ch2": {
+     "peak_dbfs": -11.747054,
+     "rms_dbfs": -15.011895
+    },
+    "overall": {
+     "peak_dbfs": -11.747054,
+     "rms_dbfs": -15.011895
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -11.999999046325684,
+     -11.999999046325684
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "gain",
+      "input_rms_dbfs": [
+       -27.03380966186523,
+       -27.03380966186523
+      ],
+      "output_rms_dbfs": [
+       -15.033809661865234,
+       -15.033809661865234
+      ],
+      "output_peak_dbfs": [
+       -11.999999046325684,
+       -11.999999046325684
+      ],
+      "gain_reduction_db": null
+     },
+     {
+      "id": "filter-2",
+      "kind": "expander",
+      "input_rms_dbfs": [
+       -15.033809661865234,
+       -15.033809661865234
+      ],
+      "output_rms_dbfs": [
+       -15.033809661865234,
+       -15.033809661865234
+      ],
+      "output_peak_dbfs": [
+       -11.999999046325684,
+       -11.999999046325684
+      ],
+      "gain_reduction_db": 4.76837158203125e-07
+     }
+    ]
+   },
+   "expected_rms_dbfs": null,
+   "tolerance_db": 0,
+   "note": "RMS -15 over the threshold: passes",
+   "ok": true
+  },
+  {
+   "name": "eq_low_minus_20",
+   "path": "<worktree>/var/recordings/motive-1798469667421937.mkv",
+   "chain": [
+    {
+     "kind": "three_band_eq",
+     "low_db": -20,
+     "mid_db": 0,
+     "high_db": 0
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.317
+    ],
+    "ch1": {
+     "peak_dbfs": -22.570184,
+     "rms_dbfs": -25.60786
+    },
+    "ch2": {
+     "peak_dbfs": -22.570184,
+     "rms_dbfs": -25.60786
+    },
+    "overall": {
+     "peak_dbfs": -22.570184,
+     "rms_dbfs": -25.60786
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -22.594924926757812,
+     -22.594924926757812
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "three_band_eq",
+      "input_rms_dbfs": [
+       -27.103530883789062,
+       -27.103530883789062
+      ],
+      "output_rms_dbfs": [
+       -25.68307876586914,
+       -25.68307876586914
+      ],
+      "output_peak_dbfs": [
+       -22.594924926757812,
+       -22.594924926757812
+      ],
+      "gain_reduction_db": null
+     }
+    ]
+   },
+   "expected_rms_dbfs": null,
+   "tolerance_db": 0,
+   "note": "440 Hz is close to the 800 Hz crossover of this simple EQ: the level must change, its size is reported, not predicted",
+   "ok": true
+  },
+  {
+   "name": "eq_high_minus_20",
+   "path": "<worktree>/var/recordings/motive-1798469673887823.mkv",
+   "chain": [
+    {
+     "kind": "three_band_eq",
+     "low_db": 0,
+     "mid_db": 0,
+     "high_db": -20
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.3
+    ],
+    "ch1": {
+     "peak_dbfs": -24.019192,
+     "rms_dbfs": -27.059996
+    },
+    "ch2": {
+     "peak_dbfs": -24.019192,
+     "rms_dbfs": -27.059996
+    },
+    "overall": {
+     "peak_dbfs": -24.019192,
+     "rms_dbfs": -27.059996
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -24.045520782470703,
+     -24.045520782470703
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "three_band_eq",
+      "input_rms_dbfs": [
+       -26.933246612548828,
+       -26.933246612548828
+      ],
+      "output_rms_dbfs": [
+       -26.968616485595703,
+       -26.968616485595703
+      ],
+      "output_peak_dbfs": [
+       -24.045520782470703,
+       -24.045520782470703
+      ],
+      "gain_reduction_db": null
+     }
+    ]
+   },
+   "expected_rms_dbfs": null,
+   "tolerance_db": 0,
+   "note": "the high band starts at 5 kHz: 440 Hz should be untouched",
+   "ok": true
+  },
+  {
+   "name": "eq_all_bands_minus_20",
+   "path": "<worktree>/var/recordings/motive-1798469680768545.mkv",
+   "chain": [
+    {
+     "kind": "three_band_eq",
+     "low_db": -20,
+     "mid_db": -20,
+     "high_db": -20
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.295
+    ],
+    "ch1": {
+     "peak_dbfs": -43.8802,
+     "rms_dbfs": -47.01599
+    },
+    "ch2": {
+     "peak_dbfs": -43.8802,
+     "rms_dbfs": -47.01599
+    },
+    "overall": {
+     "peak_dbfs": -43.8802,
+     "rms_dbfs": -47.01599
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -44.0,
+     -44.0
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "three_band_eq",
+      "input_rms_dbfs": [
+       -27.03380584716797,
+       -27.03380584716797
+      ],
+      "output_rms_dbfs": [
+       -47.002098083496094,
+       -47.002098083496094
+      ],
+      "output_peak_dbfs": [
+       -44.0,
+       -44.0
+      ],
+      "gain_reduction_db": null
+     }
+    ]
+   },
+   "expected_rms_dbfs": -47.01029995663981,
+   "tolerance_db": 0.3,
+   "note": "the three bands sum back to the signal, so -20 on each is exactly -20 dB",
+   "ok": true
+  },
+  {
+   "name": "noise_suppression_rnnoise_created",
+   "path": "<worktree>/var/recordings/motive-1798469687155524.mkv",
+   "chain": [
+    {
+     "kind": "noise_suppression",
+     "method": "rnnoise",
+     "suppress_level_db": -30
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.317
+    ],
+    "ch1": {
+     "peak_dbfs": -23.94555,
+     "rms_dbfs": -26.997171
+    },
+    "ch2": {
+     "peak_dbfs": -23.94555,
+     "rms_dbfs": -26.997171
+    },
+    "overall": {
+     "peak_dbfs": -23.94555,
+     "rms_dbfs": -26.997171
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -23.98035430908203,
+     -23.98035430908203
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "noise_suppression",
+      "input_rms_dbfs": [
+       -26.939393997192383,
+       -26.939393997192383
+      ],
+      "output_rms_dbfs": [
+       -26.921680450439453,
+       -26.921680450439453
+      ],
+      "output_peak_dbfs": [
+       -23.98035430908203,
+       -23.98035430908203
+      ],
+      "gain_reduction_db": null
+     }
+    ]
+   },
+   "expected_rms_dbfs": null,
+   "tolerance_db": 0,
+   "note": "only proves the backend loads and runs on a tone; voice is not verified",
+   "ok": true
+  },
+  {
+   "name": "noise_suppression_speex_created",
+   "path": "<worktree>/var/recordings/motive-1798469693490403.mkv",
+   "chain": [
+    {
+     "kind": "noise_suppression",
+     "method": "speex",
+     "suppress_level_db": -30
+    }
+   ],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.317
+    ],
+    "ch1": {
+     "peak_dbfs": -53.775583,
+     "rms_dbfs": -57.041031
+    },
+    "ch2": {
+     "peak_dbfs": -53.775583,
+     "rms_dbfs": -57.041031
+    },
+    "overall": {
+     "peak_dbfs": -53.775583,
+     "rms_dbfs": -57.041031
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -54.05073165893555,
+     -54.05073165893555
+    ],
+    "filters": [
+     {
+      "id": "filter-1",
+      "kind": "noise_suppression",
+      "input_rms_dbfs": [
+       -27.0338077545166,
+       -27.0338077545166
+      ],
+      "output_rms_dbfs": [
+       -57.111778259277344,
+       -57.111778259277344
+      ],
+      "output_peak_dbfs": [
+       -54.05073165893555,
+       -54.05073165893555
+      ],
+      "gain_reduction_db": null
+     }
+    ]
+   },
+   "expected_rms_dbfs": null,
+   "tolerance_db": 0,
+   "note": "only proves the backend loads and runs on a tone; voice is not verified",
+   "ok": true
+  },
+  {
+   "name": "balance_full_left",
+   "path": "<worktree>/var/recordings/motive-1798469699647540.mkv",
+   "chain": [],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.3
+    ],
+    "ch1": {
+     "peak_dbfs": -23.972813,
+     "rms_dbfs": -27.016848
+    },
+    "ch2": {
+     "peak_dbfs": -Infinity,
+     "rms_dbfs": -Infinity
+    },
+    "overall": {
+     "peak_dbfs": -23.972813,
+     "rms_dbfs": -30.027148
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -24.00011825561523,
+     null
+    ],
+    "filters": []
+   },
+   "expected_rms_dbfs": -27.010299956639813,
+   "tolerance_db": 0.3,
+   "note": null,
+   "ok": true
+  },
+  {
+   "name": "balance_full_right",
+   "path": "<worktree>/var/recordings/motive-1798469705755434.mkv",
+   "chain": [],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.317
+    ],
+    "ch1": {
+     "peak_dbfs": -Infinity,
+     "rms_dbfs": -Infinity
+    },
+    "ch2": {
+     "peak_dbfs": -23.972787,
+     "rms_dbfs": -27.016192
+    },
+    "overall": {
+     "peak_dbfs": -23.972787,
+     "rms_dbfs": -30.026492
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     null,
+     -24.0
+    ],
+    "filters": []
+   },
+   "expected_rms_dbfs": null,
+   "tolerance_db": 0,
+   "note": null,
+   "ok": true
+  },
+  {
+   "name": "balance_quarter_left",
+   "path": "<worktree>/var/recordings/motive-1798469712157230.mkv",
+   "chain": [],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.317
+    ],
+    "ch1": {
+     "peak_dbfs": -24.655493,
+     "rms_dbfs": -27.703551
+    },
+    "ch2": {
+     "peak_dbfs": -32.271361,
+     "rms_dbfs": -35.353764
+    },
+    "overall": {
+     "peak_dbfs": -24.655493,
+     "rms_dbfs": -30.025381
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -24.68769264221191,
+     -32.34320831298828
+    ],
+    "filters": []
+   },
+   "expected_rms_dbfs": -27.6979930382209,
+   "tolerance_db": 0.3,
+   "note": "sine law: L x sin(67.5 deg), R x sin(22.5 deg)",
+   "ok": true
+  },
+  {
+   "name": "balance_left_then_mono",
+   "path": "<worktree>/var/recordings/motive-1798469718652588.mkv",
+   "chain": [],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.274
+    ],
+    "ch1": {
+     "peak_dbfs": -29.974956,
+     "rms_dbfs": -33.039974
+    },
+    "ch2": {
+     "peak_dbfs": -29.974956,
+     "rms_dbfs": -33.039974
+    },
+    "overall": {
+     "peak_dbfs": -29.974956,
+     "rms_dbfs": -33.039974
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -30.020599365234375,
+     -30.020599365234375
+    ],
+    "filters": []
+   },
+   "expected_rms_dbfs": -33.03029995663981,
+   "tolerance_db": 0.3,
+   "note": "mono downmix runs after balance: (L + 0) / 2 on both channels",
+   "ok": true
+  },
+  {
+   "name": "routed_to_track_2_only",
+   "path": "<worktree>/var/recordings/motive-1798469725173929.mkv",
+   "chain": [],
+   "measured": {
+    "window_seconds": [
+     1.0,
+     3.317
+    ],
+    "ch1": {
+     "peak_dbfs": -Infinity,
+     "rms_dbfs": -Infinity
+    },
+    "ch2": {
+     "peak_dbfs": -Infinity,
+     "rms_dbfs": -Infinity
+    },
+    "overall": {
+     "peak_dbfs": -Infinity,
+     "rms_dbfs": -Infinity
+    }
+   },
+   "probes": {
+    "applied": true,
+    "input_peak_dbfs": [
+     -24.0,
+     -24.0
+    ],
+    "filters": []
+   },
+   "expected_rms_dbfs": null,
+   "tolerance_db": 0,
+   "note": "outputs encode track 1 only",
+   "ok": true
+  }
+ ],
+ "fixtures": {
+  "tone": "440 Hz sine, -24 dBFS peak, stereo, generated in native/audio-mixer.inc",
+  "pulse": "1 kHz sine, -12 dBFS peak, 1 s on / 1 s off, generated in native/audio-mixer.inc"
+ },
+ "codec": "AAC 160 kbps inside MKV; peaks carry codec ripple, RMS is the tighter figure",
+ "not_exercised": [
+  "monitoring through a device",
+  "microphone",
+  "system audio",
+  "noise suppression on voice"
+ ],
+ "pid": 52695,
+ "status_contract": {
+  "meter_point": "post_fader_pre_mute",
+  "mix_meter_point": "post_fader_post_mute_pre_clamp",
+  "meter_points": {
+   "input_peak_dbfs": "post_filter_pre_fader",
+   "peak_dbfs": "post_filter_post_fader_pre_mute",
+   "rms_dbfs": "post_filter_post_fader_pre_mute",
+   "processing.filters[].input": "block entering that filter, post_balance_post_mono",
+   "processing.filters[].output": "block leaving that filter",
+   "gain_reduction_db": "input_rms + output_gain - output_rms across one filter, loudest channel",
+   "mix": "track_1_post_fader_post_mute_pre_clamp"
+  },
+  "signal_path": [
+   "resample",
+   "balance",
+   "mono_downmix",
+   "filters",
+   "sync_offset",
+   "fader",
+   "mute",
+   "tracks"
+  ],
+  "master_limiter": "unavailable: libobs applies audio filters per source, not on an output mix",
+  "tracks": {
+   "count": 6,
+   "encoded_by_outputs": [
+    1
+   ],
+   "metered": [
+    1
+   ]
+  },
+  "monitoring": "off"
+ },
+ "catalogue": {
+  "kinds": [
+   "noise_suppression",
+   "noise_gate",
+   "compressor",
+   "limiter",
+   "expander",
+   "gain",
+   "three_band_eq",
+   "invert_polarity"
+  ],
+  "max_per_input": 8,
+  "noise_suppression_methods": [
+   "rnnoise",
+   "speex"
+  ],
+  "sidechain_key": "post_filter_pre_fader of the key input; a muted key does not duck"
+ },
+ "refusals": [
+  {
+   "case": "obs plugin id",
+   "ok": false,
+   "code": "INVALID_ARGUMENT"
+  },
+  {
+   "case": "raw settings",
+   "ok": false,
+   "code": "INVALID_ARGUMENT"
+  },
+  {
+   "case": "vst",
+   "ok": false,
+   "code": "INVALID_ARGUMENT"
+  },
+  {
+   "case": "out of range",
+   "ok": false,
+   "code": "INVALID_AUDIO_FILTER"
+  },
+  {
+   "case": "self sidechain",
+   "ok": false,
+   "code": "AUDIO_SIDECHAIN_SELF"
+  },
+  {
+   "case": "unknown monitoring device",
+   "ok": false,
+   "code": "AUDIO_MONITORING_DEVICE_UNAVAILABLE"
+  },
+  {
+   "case": "track 7",
+   "ok": false,
+   "code": "INVALID_AUDIO_TRACKS"
+  },
+  {
+   "case": "negative sync",
+   "ok": false,
+   "code": "INVALID_AUDIO_SYNC_OFFSET"
+  }
+ ],
+ "compressor": {
+  "measured_output_change_db_per_input_db": 0.25020991666666664,
+  "expected": 0.25,
+  "effective_ratio": 3.99664415112777,
+  "status_gain_reduction_db": {
+   "compressor_4_to_1_at_minus_24": 4.453755855560303,
+   "compressor_4_to_1_at_minus_12": 13.453792572021484,
+   "compressor_2_to_1_at_minus_12": 8.969196319580078
+  },
+  "ok": true
+ },
+ "polarity": {
+  "normal": {
+   "path": "<worktree>/var/recordings/motive-1798469731576033.mkv",
+   "first_half_cycle_sums": [
+    3.6387161798775196,
+    3.7040435895323753
+   ],
+   "applied": true
+  },
+  "inverted": {
+   "path": "<worktree>/var/recordings/motive-1798469739541430.mkv",
+   "first_half_cycle_sums": [
+    -3.6264130156487226,
+    -3.6924813613295555
+   ],
+   "applied": true
+  },
+  "ok": true
+ },
+ "limiter_transient": {
+  "path": "<worktree>/var/recordings/motive-1798469747578703.mkv",
+  "input_peak_dbfs": -2.0,
+  "ceiling_dbfs": -8,
+  "max_peak_dbfs": -7.874821014762605,
+  "samples_over_ceiling_plus_half_db": 0,
+  "samples": 243840,
+  "note": "burst onsets from silence, where a limiter without look-ahead would overshoot"
+ },
+ "ducking": {
+  "path": "<worktree>/var/recordings/motive-1798469755708595.mkv",
+  "tone_440_open_dbfs": -24.004134907231048,
+  "tone_440_ducked_dbfs": -37.212445643131524,
+  "measured_reduction_db": 13.208310735900476,
+  "expected_reduction_db": 13.5,
+  "key_1khz_max_dbfs_on_track_1": -100.60956056197804,
+  "ducked_share_of_windows": 0.5384615384615384,
+  "tone_440_per_100ms_dbfs": [
+   -37.19,
+   -37.17,
+   -37.22,
+   -37.2,
+   -37.18,
+   -37.2,
+   -29.36,
+   -24.0,
+   -24.0,
+   -24.02,
+   -24.0,
+   -24.0,
+   -24.0,
+   -24.0,
+   -24.02,
+   -24.02,
+   -37.19,
+   -37.17,
+   -37.22,
+   -37.2,
+   -37.18,
+   -37.2,
+   -37.22,
+   -37.21,
+   -37.21,
+   -37.21,
+   -29.38,
+   -24.0,
+   -24.0,
+   -24.0,
+   -24.02,
+   -24.01,
+   -24.0,
+   -24.0,
+   -24.01,
+   -24.02,
+   -37.18,
+   -37.2,
+   -37.22,
+   -37.21,
+   -37.21,
+   -37.21,
+   -37.21,
+   -37.19,
+   -37.18,
+   -37.2,
+   -29.39,
+   -24.01,
+   -24.0,
+   -24.0,
+   -24.01,
+   -24.0,
+   -24.01,
+   -24.01,
+   -24.0,
+   -24.02,
+   -37.21,
+   -37.21,
+   -37.21,
+   -37.19,
+   -37.18,
+   -37.2,
+   -37.16,
+   -37.21,
+   -37.19
+  ],
+  "status_gain_reduction_db_polled": [
+   0.0,
+   13.179259300231934,
+   13.11679458618164,
+   4.713313579559326,
+   4.76837158203125e-07,
+   4.76837158203125e-07,
+   13.179259300231934,
+   13.179256439208984,
+   13.17902660369873,
+   7.319061756134033,
+   4.76837158203125e-07,
+   0.0,
+   13.17922592163086,
+   13.17922306060791,
+   4.76837158203125e-07,
+   0.0
+  ],
+  "ok": true,
+  "key_removed_clears_reference": true
+ },
+ "sync_offset": {
+  "path": "<worktree>/var/recordings/motive-1798469772906179.mkv",
+  "changed_at_seconds": 5.037544124992564,
+  "onsets_seconds": [
+   0.17035416666666667,
+   2.170354166666667,
+   4.170354166666667,
+   5.570354166666666,
+   6.670354166666667,
+   8.670354166666666,
+   10.670354166666666
+  ],
+  "native_offset_ns": 500000000,
+  "shift_ms": 499.9999999999991,
+  "expected_ms": 500,
+  "ok": true
+ },
+ "restart_pid": 54109,
+ "persistence": {
+  "file": "<worktree>/var/audio-mixer.json",
+  "version": 3,
+  "store_identical_after_restart": true,
+  "chain_applied": true,
+  "chain_kinds": [
+   "gain",
+   "limiter",
+   "compressor"
+  ],
+  "mixers_mask": 5,
+  "native_sync_offset_ns": 120000000,
+  "limited_peak_dbfs": [
+   -9.999999046325684,
+   -12.774778366088867
+  ],
+  "ok": true
+ },
+ "monitoring": {
+  "devices_listed": 2,
+  "selected": null,
+  "enabled_inputs_during_run": 0,
+  "verified_audibly": false
+ },
+ "failed": [],
+ "stopped_own_process": true
+}

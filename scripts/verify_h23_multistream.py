@@ -30,12 +30,14 @@ Owner.REPEATABLE = Owner.REPEATABLE | {'multistream', 'preflight_multistream'}
 class RtmpReceiver:
     """One ffmpeg process that accepts one publisher and stores it untouched."""
     transport = 'rtmp'
+    started = []
 
     def __init__(self, path):
         self.path, self.port = pathlib.Path(path), free_port()
         self.log = self.path.with_suffix('.log').open('w')
         self.process = subprocess.Popen(['ffmpeg', '-nostdin', '-y', '-v', 'error', '-listen', '1', '-i',
                                          f'rtmp://127.0.0.1:{self.port}/live', '-c', 'copy', str(self.path)], stderr=self.log)
+        self.started.append(self)
         time.sleep(.7)
 
     def kill(self):
@@ -415,6 +417,7 @@ def cpu_cost(run, seconds):
     cases = [('shared-1', [a]), ('shared-2', [a] * 2), ('shared-3', [a] * 3),
              ('separate-2', [a, b]), ('separate-3', [a, b, c]),
              ('x264-1', [soft]), ('x264-shared-3', [soft] * 3), ('x264-separate-2', [soft, soft_low])]
+    cases = [c for c in cases if c[0].startswith(run.cpu_cases)]
     result = {'seconds_per_case': seconds, 'video': {k: run.state()['video'][k] for k in ('width', 'height', 'fps')},
               'method': 'points of one core over the mean of the idle measurements just before and after', 'cases': {}}
 
@@ -427,9 +430,12 @@ def cpu_cost(run, seconds):
         alive = set(encoder_services())   # an idle service may exit meanwhile
         return own, 100 * sum(cpu(p) - v for p, v in service_before.items() if p in alive) / elapsed
 
-    for round_index in range(3):
+    for round_index in range(10):   # until every case has three samples with a steady background
+        left = [c for c in cases if sum(result['cases'].get(c[0], {}).get('usable', [])) < 3]
+        if not left:
+            break
         idle = measure()
-        for name, profiles in cases if round_index % 2 == 0 else cases[::-1]:
+        for name, profiles in left if round_index % 2 == 0 else left[::-1]:
             receivers = [receiver('rtmp', run.out / f'cpu-{name}-{round_index}-{i}') for i in range(len(profiles))]
             run.select(receivers, profiles)
             run.call('start_multistream')
@@ -454,7 +460,10 @@ def cpu_cost(run, seconds):
             print(name, case, flush=True)
     for case in result['cases'].values():
         good = [v for v, ok in zip(case['app_extra'], case['usable']) if ok]
-        case['app_extra_median'] = round(statistics.median(good), 1) if good else None
+        assert len(good) >= 3, ('The background never settled', case)
+        case['app_extra_usable'], case['app_extra_median'] = good, round(statistics.median(good), 1)
+        case['encoder_service_median'] = round(statistics.median(
+            v for v, ok in zip(case['encoder_service_extra'], case['usable']) if ok), 1)
     return result
 
 
@@ -465,6 +474,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--output', required=True, type=pathlib.Path)
     parser.add_argument('--seconds', type=int, default=180, help='length of the soak; at most 8 per CPU case')
+    parser.add_argument('--cpu-cases', default='', help='only the CPU cases whose name starts with this, such as shared')
     parser.add_argument('groups', nargs='+', choices=GROUPS)
     args = parser.parse_args()
     out = args.output.absolute()
@@ -474,6 +484,7 @@ def main():
     run = None
     try:
         run = Run(out)
+        run.cpu_cases = args.cpu_cases
         for name in args.groups:
             report['groups'][name] = GROUPS[name](run, args.seconds)
             print('PASS', name, json.dumps(report['groups'][name], ensure_ascii=False), flush=True)
@@ -481,6 +492,9 @@ def main():
     finally:
         if run:
             report['owner_exit_code'] = run.owner.stop()
+        for left in RtmpReceiver.started:
+            if left.process.poll() is None:
+                left.kill()
         (out / 'report.json').write_text(json.dumps(report, indent=2, ensure_ascii=False))
         print(report['status'], out / 'report.json')
 

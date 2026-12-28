@@ -35,7 +35,8 @@ fn summary(captions: &Value, p: Palette) -> (&'static str, Hsla) {
 
 impl Studio {
     /// Visual checks without synthetic input: a debug build started with
-    /// `MOTIVE_UI_CAPTIONS` shows this panel on its first frame.
+    /// `MOTIVE_UI_CAPTIONS` shows this panel on its first frame; the values
+    /// `language` and `screen` show only that card.
     pub(super) fn open_captions_on_launch(&mut self, cx: &mut Context<Self>) {
         if cfg!(debug_assertions)
             && !std::mem::replace(&mut self.captions_launched, true)
@@ -71,18 +72,34 @@ impl Studio {
         let (text, color) = summary(captions, Palette::new(self.dark));
         Some(
             row()
+                .ml(px(6.))
                 .px(px(12.))
                 .h(px(30.))
+                // In a narrow window the text gives way; its dot never does.
+                .min_w(px(30.))
+                .overflow_hidden()
                 .rounded_full()
                 .bg(color.opacity(0.08))
                 .text_color(color)
                 .child(dot(color))
-                .child(format!("Subtítulos · {}", text.to_lowercase())),
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!("Subtítulos · {}", text.to_lowercase())),
+                ),
         )
     }
     pub(super) fn captions_panel(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::new(self.dark);
         let status = self.production.captions_status();
+        if cfg!(debug_assertions) {
+            match std::env::var("MOTIVE_UI_CAPTIONS").as_deref() {
+                Ok("language") => return self.captions_language_card(&status, p, cx),
+                Ok("screen") => return self.captions_screen_card(&status, p, cx),
+                _ => {}
+            }
+        }
         col()
             .gap(px(12.))
             .child(label(
@@ -155,12 +172,12 @@ impl Studio {
                 p.muted,
             ));
         if let (Some(partial), Some(settled)) = (
-            status["delay_ms"]["partial"].as_u64(),
+            status["delay_ms"]["first_text"].as_u64(),
             status["delay_ms"]["settled"].as_u64(),
         ) {
             body = body.child(note(
                 format!(
-                    "Retraso habitual: {:.1} s al aparecer, {:.1} s al quedar firme.",
+                    "Retraso habitual: aparece {:.1} s después de empezar a hablar y queda firme {:.1} s después de la última palabra.",
                     partial as f64 / 1000.,
                     settled as f64 / 1000.
                 ),

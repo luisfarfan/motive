@@ -6,6 +6,7 @@
 //! verified managed path. This is not an OS sandbox against another process
 //! running as the same user, nor a guarantee against decoder vulnerabilities.
 use anyhow::{Context, bail, ensure};
+pub mod lut;
 mod staging;
 use image::{ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
@@ -38,6 +39,9 @@ static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 pub enum AssetKind {
     Image,
     Video,
+    /// Canonical `.cube` colour LUT; `width` is the table size and `height`
+    /// its dimension (1 or 3).
+    Lut,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +70,7 @@ impl Asset {
             match self.kind {
                 AssetKind::Image => "png",
                 AssetKind::Video => "mkv",
+                AssetKind::Lut => "cube",
             }
         )
     }
@@ -94,6 +99,15 @@ impl Asset {
                     && self.height > 0
                     && self.height <= 1080
                     && self.duration_ms.is_some_and(|v| v > 0 && v <= 60_000)
+            }
+            AssetKind::Lut => {
+                self.duration_ms.is_none()
+                    && !self.has_audio
+                    && match self.height {
+                        1 => (2..=lut::MAX_1D_SIZE).contains(&self.width),
+                        3 => (2..=lut::MAX_3D_SIZE).contains(&self.width),
+                        _ => false,
+                    }
             }
         };
         ensure!(valid, "INVALID_ASSET_STORE");
@@ -251,6 +265,7 @@ impl AssetCatalog {
             Ok(format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)) => {
                 sanitize_image(bytes, format)?
             }
+            _ if lut::looks_like_cube(&bytes) => lut::sanitize_cube(&bytes)?,
             _ => self.sanitize_video(&bytes)?,
         };
         ensure!(

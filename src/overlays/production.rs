@@ -379,6 +379,7 @@ impl Production {
             name,
             spec: SourceKind::Overlay { color: 0x33e8b5 },
             overlay: Some(definition),
+            filters: vec![],
         });
         let layer = graph.id("layer");
         graph.scene_mut(scene_id)?.layers.push(Layer {
@@ -428,6 +429,7 @@ impl Production {
                         .sources
                         .iter()
                         .filter_map(|s| s.overlay.as_ref()?.asset_id().map(str::to_owned))
+                        .chain(crate::core::filters::asset_refs(self.graph()))
                         .collect();
                     self.overlays.assets.remove(&asset_id, &refs)?;
                     self.overlays.invalidate();

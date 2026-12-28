@@ -8,6 +8,8 @@ pub mod creator_packs;
 mod destination_runtime;
 #[path = "destinations.rs"]
 pub mod destinations;
+#[path = "filters/mod.rs"]
+pub mod filters;
 #[path = "output.rs"]
 pub mod output;
 #[path = "output_runtime.rs"]
@@ -256,6 +258,8 @@ pub enum Command {
     Overlay(overlays::OverlayCommand),
     #[serde(untagged)]
     ShowControl(show_control::ShowControlCommand),
+    #[serde(untagged)]
+    Filter(filters::FilterCommand),
 }
 // Applied after read-only queries: once either shutdown phase is reached, no
 // queued mutation may reopen an output before the owner dispatches native Quit.
@@ -461,7 +465,7 @@ impl Production {
         if outputs.recovery_required() {
             recovery_sources.insert("output".into());
         }
-        json!({"pid":std::process::id(),"revision":self.revision,"project":self.project,"audio_mixer":self.audio_mixer_status(),"overlays":self.overlay_status(),"destinations":self.destinations_status(),"show_control":self.show_control_status(),"creator_packs":self.creator_packs_status(),"encoding":if legacy.is_some(){self.encoding_status(&outputs)}else{Value::Null},"output_configuration":self.output_configuration(),"issues":self.issues,
+        json!({"pid":std::process::id(),"revision":self.revision,"project":self.project,"audio_mixer":self.audio_mixer_status(),"overlays":self.overlay_status(),"video_filters":self.video_filter_status(),"destinations":self.destinations_status(),"show_control":self.show_control_status(),"creator_packs":self.creator_packs_status(),"encoding":if legacy.is_some(){self.encoding_status(&outputs)}else{Value::Null},"output_configuration":self.output_configuration(),"issues":self.issues,
             "recovery_required":self.recovery.required() || outputs.recovery_required(),"recovery_sources":recovery_sources,"last_fault":self.last_fault,
             "capture_recovery":{"safe_scene_id":self.project.capture_safe_scene,"fallback_attempted":self.capture_fallback_attempted,"fallback_armed":self.project.capture_safe_scene.is_some() && (!self.capture_fallback_attempted || self.capture_fallback_rearmed),"attempt_count":self.capture_fallback_attempt_count,"operation_id":self.capture_fallback_operation,"automatic_source_restart":false},
             "sources":self.source_health,"window_id":self.window_id,"output":legacy.map_or("multiple", |slot|slot.legacy_state()),
@@ -1043,6 +1047,7 @@ impl Production {
             }
         }
         self.overlay_native_graph(graph, &mut value)?;
+        self.filters_native_graph(graph, &mut value)?;
         Ok(value)
     }
     fn sync(
@@ -1063,7 +1068,13 @@ impl Production {
         self.overlays.graph_replaced();
         self.project.graph = Some(graph);
         self.bindings = bindings;
-        self.project.version = if self.project.capture_safe_scene.is_some()
+        self.project.version = self.schema_version();
+        self.update_legacy();
+        Ok(())
+    }
+    /// Lowest project schema able to describe the current project.
+    pub(in crate::core) fn schema_version(&self) -> u32 {
+        let base = if self.project.capture_safe_scene.is_some()
             || self.graph().sources.iter().any(|s| s.spec.requires_v6())
         {
             6
@@ -1074,8 +1085,7 @@ impl Production {
         } else {
             3
         };
-        self.update_legacy();
-        Ok(())
+        filters::schema_version(self.graph(), base)
     }
     fn update_legacy(&mut self) {
         let spec = self
@@ -1172,6 +1182,7 @@ impl Production {
                 name: "Principal".into(),
                 spec,
                 overlay: None,
+                filters: vec![],
             });
         }
         let scene = graph.active_scene.clone();
@@ -1364,6 +1375,7 @@ impl Production {
                     name,
                     spec,
                     overlay: None,
+                    filters: vec![],
                 });
                 let layer = graph.id("layer");
                 let layouts = if overlay {
@@ -1492,6 +1504,9 @@ impl Production {
         if let Command::Overlay(command) = command {
             return self.apply_overlay(command, origin);
         }
+        if let Command::Filter(command) = command {
+            return self.apply_filter(command, origin);
+        }
         if matches!(command, Command::Status) {
             return json!({"ok":true,"state":self.status()});
         }
@@ -1596,7 +1611,7 @@ impl Production {
                     }
                     self.project.capture_safe_scene = scene_id;
                     if self.project.capture_safe_scene.is_some() {
-                        self.project.version = 6;
+                        self.project.version = self.project.version.max(6);
                     }
                     self.capture_fallback_attempted = false;
                     self.capture_fallback_rearmed = false;
@@ -1990,11 +2005,11 @@ fn command_error(e: anyhow::Error) -> Value {
 }
 fn validate_project_video(project: &Project) -> anyhow::Result<()> {
     anyhow::ensure!(
-        (1..=6).contains(&project.version),
+        (1..=filters::PROJECT_VERSION).contains(&project.version),
         "PROJECT_VERSION_UNSUPPORTED"
     );
     anyhow::ensure!(
-        project.version == 6 || (project.version == 5) == project.video.is_some(),
+        project.version >= 6 || (project.version == 5) == project.video.is_some(),
         "PROJECT_VERSION_MISMATCH"
     );
     anyhow::ensure!(
@@ -2005,11 +2020,16 @@ fn validate_project_video(project: &Project) -> anyhow::Result<()> {
                 .is_none_or(|g| g.sources.iter().all(|s| !s.spec.requires_v6())),
         "PROJECT_VERSION_MISMATCH"
     );
+    anyhow::ensure!(
+        project.version >= filters::PROJECT_VERSION
+            || project.graph.as_ref().is_none_or(|g| !filters::any(g)),
+        "PROJECT_VERSION_MISMATCH"
+    );
     if let Some(video) = project.video {
         video.validate()?;
     }
     if let Some(id) = &project.capture_safe_scene {
-        anyhow::ensure!(project.version == 6, "PROJECT_VERSION_MISMATCH");
+        anyhow::ensure!(project.version >= 6, "PROJECT_VERSION_MISMATCH");
         let graph = project
             .graph
             .as_ref()
@@ -2323,7 +2343,7 @@ mod tests {
         );
         assert!(
             serialize_project(&Project {
-                version: 7,
+                version: filters::PROJECT_VERSION + 1,
                 ..Project::default()
             })
             .is_err()
@@ -2408,6 +2428,7 @@ mod tests {
                 name: format!("Text {i}"),
                 spec: SourceKind::Overlay { color: 0 },
                 overlay: Some(definition.clone()),
+                filters: vec![],
             });
         }
         graph.validate().unwrap();

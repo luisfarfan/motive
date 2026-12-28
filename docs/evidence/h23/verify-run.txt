@@ -1,0 +1,36 @@
+PASS refusals: obs plugin id=INVALID_ARGUMENT, raw settings=INVALID_ARGUMENT, vst=INVALID_ARGUMENT, out of range=INVALID_AUDIO_FILTER, self sidechain=AUDIO_SIDECHAIN_SELF, unknown monitoring device=AUDIO_MONITORING_DEVICE_UNAVAILABLE, track 7=INVALID_AUDIO_TRACKS, negative sync=INVALID_AUDIO_SYNC_OFFSET
+PASS reference: L rms -27.01 peak -23.97 (expected rms -27.01 ±0.3)
+PASS gain_plus_12: L rms -15.01 peak -11.97 (expected rms -15.01 ±0.3)
+PASS gain_plus_20_no_limiter: L rms -7.02 peak -3.83 (expected rms -7.01 ±0.3)
+PASS limiter_ceiling_minus_10: L rms -13.01 peak -9.75 (expected rms -13.01 ±0.3)
+PASS limiter_first_then_gain: L rms -7.02 peak -3.88 (expected rms -7.01 ±0.3)
+PASS gain_bypassed: L rms -27.02 peak -23.96 (expected rms -27.01 ±0.3)
+PASS gate_closed_below_threshold: L rms -inf peak -inf
+PASS gate_open_above_threshold: L rms -27.02 peak -23.98 (expected rms -27.01 ±0.3)
+PASS compressor_4_to_1_at_minus_24: L rms -31.47 peak -28.42 (expected rms -31.51 ±0.5)
+PASS compressor_4_to_1_at_minus_12: L rms -28.47 peak -25.42 (expected rms -28.51 ±0.5)
+PASS compressor_2_to_1_at_minus_12: L rms -23.98 peak -20.94 (expected rms -24.01 ±0.5)
+PASS compressor slope 0.250 dB/dB (ratio 4.00:1)
+PASS expander_below_threshold: L rms -34.00 peak -30.93
+PASS expander_above_threshold: L rms -15.01 peak -11.75
+PASS eq_low_minus_20: L rms -25.61 peak -22.57
+PASS eq_high_minus_20: L rms -27.06 peak -24.02
+PASS eq_all_bands_minus_20: L rms -47.02 peak -43.88 (expected rms -47.01 ±0.3)
+PASS noise_suppression_rnnoise_created: L rms -27.00 peak -23.95
+PASS noise_suppression_speex_created: L rms -57.04 peak -53.78
+PASS balance_full_left: L rms -27.02 peak -23.97 (expected rms -27.01 ±0.3)
+PASS balance_full_right: L rms -inf peak -inf
+PASS balance_quarter_left: L rms -27.70 peak -24.66 (expected rms -27.70 ±0.3)
+PASS balance_left_then_mono: L rms -33.04 peak -29.97 (expected rms -33.03 ±0.3)
+PASS routed_to_track_2_only: L rms -inf peak -inf
+PASS invert_polarity: first half cycle [3.6387161798775196, 3.7040435895323753] -> [-3.6264130156487226, -3.6924813613295555]
+INFO limiter transient: {'input_peak_dbfs': -2.0, 'ceiling_dbfs': -8, 'max_peak_dbfs': -7.874821014762605, 'samples_over_ceiling_plus_half_db': 0, 'samples': 243840, 'note': 'burst onsets from silence, where a limiter without look-ahead would overshoot'}
+PASS ducking: open -24.00 ducked -37.21 (-13.21 dB, expected 13.5), key on track 1 -100.6 dBFS
+PASS sync offset: bursts moved 499.9999999999991 ms (expected 500)
+PASS persistence across restart: {'version': 3, 'store_identical_after_restart': True, 'chain_applied': True, 'chain_kinds': ['gain', 'limiter', 'compressor'], 'mixers_mask': 5, 'native_sync_offset_ns': 120000000, 'limited_peak_dbfs': [-9.999999046325684, -12.774778366088867], 'ok': True}
+{
+ "ok": true,
+ "failed": [],
+ "report": "<worktree>/var/evidence/h23/h23-audio-report.json"
+}
+exit 0

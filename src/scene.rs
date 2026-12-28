@@ -205,6 +205,9 @@ pub struct VisualSource {
     pub spec: SourceKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay: Option<crate::core::overlays::Definition>,
+    /// Ordered video filter chain; index 0 is applied first (project v7).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<crate::core::filters::Filter>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -239,12 +242,14 @@ impl Default for Graph {
                     name: "Principal".into(),
                     spec: SourceKind::Pattern,
                     overlay: None,
+                    filters: vec![],
                 },
                 VisualSource {
                     id: "overlay".into(),
                     name: "Overlay".into(),
                     spec: SourceKind::Overlay { color: 0x33e8b5 },
                     overlay: None,
+                    filters: vec![],
                 },
             ],
             scenes: vec![Scene {
@@ -331,6 +336,7 @@ impl Graph {
                 );
                 definition.validate()?;
             }
+            crate::core::filters::validate_chain(&source.filters, &mut ids)?;
             match &source.spec {
                 SourceKind::Overlay { color } => {
                     anyhow::ensure!(*color <= 0xffffff, "INVALID_COLOR")

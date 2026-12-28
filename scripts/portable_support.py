@@ -7,7 +7,8 @@ import plistlib
 import subprocess
 
 PLUGINS = ('obs-x264', 'obs-ffmpeg', 'obs-outputs', 'mac-capture', 'mac-avcapture',
-           'obs-transitions', 'image-source', 'text-freetype2', 'mac-videotoolbox')
+           'obs-transitions', 'image-source', 'text-freetype2', 'mac-videotoolbox',
+           'obs-filters')
 SYSTEM_PREFIXES = ('/System/Library/', '/usr/lib/')
 MACHO_MAGIC = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xcf',
                b'\xfe\xed\xfa\xce', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf'}

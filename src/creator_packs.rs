@@ -97,6 +97,7 @@ fn candidate(existing: &Graph, pack: &CreatorPack) -> anyhow::Result<(Graph, Bin
             name: format!("{PREFIX}{}", source.name),
             spec: SourceKind::Overlay { color: 0x33e8b5 },
             overlay: Some(definition),
+            filters: vec![],
         });
     }
     for scene in &pack.scenes {
@@ -530,6 +531,7 @@ mod tests {
                 name: "Existing".into(),
                 spec: SourceKind::Pattern,
                 overlay: None,
+                filters: vec![],
             });
         }
         assert!(

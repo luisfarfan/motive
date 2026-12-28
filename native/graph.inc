@@ -13,8 +13,10 @@ static struct obs_source_frame *watch_frame(void *data,struct obs_source_frame *
 static struct obs_source_info watch_info={.id="motive_frame_watch",.type=OBS_SOURCE_TYPE_FILTER,
     .output_flags=OBS_SOURCE_ASYNC_VIDEO,.get_name=pattern_name,.create=watch_create,
     .destroy=free,.filter_video=watch_frame};
+#include "video-filters.h"
 struct visual_source {
     obs_source_t *source,*watch;
+    visual_filter filters[MOTIVE_MAX_FILTERS];size_t filter_count;
     char id[64],kind[16],device[512];
     bool extended,stretch;char definition_kind[32],definition_subkind[32],asset_id[80];char *overlay_json;
     uint32_t window,capture_fps; pid_t owner; uint64_t active_since,instance_id; bool desired_active,warming;
@@ -26,6 +28,7 @@ struct visual_source {
 static bool visual_is_sck(const visual_source *s) {
     return !strcmp(s->kind,"window") || !strcmp(s->kind,"display") || !strcmp(s->kind,"application");
 }
+#include "video-filters.inc"
 struct visual_scene { obs_scene_t *scene; char id[64]; uint32_t visible_mask; char layer_ids[32][64];obs_sceneitem_t *items[32];size_t layer_count; };
 static bool visual_equal(visual_source *s,NSDictionary *d) {
     if (!s->source) return false;
@@ -44,6 +47,7 @@ static bool visual_equal(visual_source *s,NSDictionary *d) {
 }
 static void visual_destroy(visual_source *s) {
     if (!s) return;
+    video_filters_release(s);
     if (s->watch) { obs_source_filter_remove(s->source,s->watch);obs_source_release(s->watch); }
     if (s->source) obs_source_release(s->source);
     free(s->overlay_json);free(s);
@@ -56,6 +60,7 @@ static void release_capture_source(motive_engine *e,visual_source *s) {
     // the API exposes no completion barrier, so SCStream overlap is unverified.
     for(size_t i=0;i<e->scene_count;i++)
         motive_detach_scene_source(e->scenes[i]->items,e->scenes[i]->layer_count,s->source);
+    video_filters_release(s);
     if(s->watch) {obs_source_filter_remove(s->source,s->watch);obs_source_release(s->watch);s->watch=NULL;}
     obs_source_release(s->source);s->source=NULL;
     obs_wait_for_destroy_queue();
@@ -220,6 +225,7 @@ bool motive_sync_graph(motive_engine *e,const char *json,const char *reconnect_i
     NSArray *sources=graph[@"sources"], *scenes=graph[@"scenes"];
     if (!graph || sources.count>16 || scenes.count<1 || scenes.count>8) {snprintf(e->error,sizeof(e->error),"INVALID_GRAPH");return false;}
     visual_source *next[16]={0};visual_scene *built[8]={0};bool reused[16]={0},enabled[16]={0};size_t source_count=0,scene_count=0;
+    filter_plan filter_plans[16];size_t filters_staged=0;
     for (NSDictionary *d in sources) {
         visual_source *s=NULL;
         for (size_t i=0;i<e->visual_count;i++) if (!strcmp(e->visuals[i]->id,[d[@"id"] UTF8String]) && visual_equal(e->visuals[i],d)
@@ -264,6 +270,11 @@ bool motive_sync_graph(motive_engine *e,const char *json,const char *reconnect_i
         }
     }
     if (!active) {snprintf(e->error,sizeof(e->error),"SCENE_UNAVAILABLE");goto fail;}
+    // Stage every filter chain first: a rejected chain leaves all sources untouched.
+    for (size_t i=0;i<source_count;i++) {
+        if (!video_filters_stage(e,next[i],sources[i][@"filters"],&filter_plans[filters_staged])) goto fail;
+        filters_staged++;
+    }
     // Only scalar settings after staging succeeded. Overlay updates preserve its clock.
     for (size_t i=0;i<source_count;i++) if (!next[i]->extended && !strcmp(next[i]->kind,"overlay")) {
         obs_data_t *settings=obs_data_create();obs_data_set_bool(settings,"overlay",true);
@@ -274,6 +285,8 @@ bool motive_sync_graph(motive_engine *e,const char *json,const char *reconnect_i
         const char *definition=[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String;
         if(strcmp(next[i]->overlay_json,definition)){obs_data_t *settings=obs_data_create();obs_data_set_string(settings,"definition",definition);obs_source_update(next[i]->source,settings);obs_data_release(settings);free(next[i]->overlay_json);next[i]->overlay_json=strdup(definition);}
     }
+    for(size_t i=0;i<filters_staged;i++) video_filters_commit(next[i],&filter_plans[i]);
+    filters_staged=0;
     for(size_t i=0;i<source_count;i++) {
         if(enabled[i] && !next[i]->desired_active) next[i]->active_since=os_gettime_ns();
         if(!enabled[i]) next[i]->active_since=0;
@@ -286,6 +299,7 @@ bool motive_sync_graph(motive_engine *e,const char *json,const char *reconnect_i
     memcpy(e->visuals,next,sizeof(next));memcpy(e->scenes,built,sizeof(built));e->visual_count=source_count;e->scene_count=scene_count;
     return true;
 fail:
+    for (size_t i=0;i<filters_staged;i++) filter_plan_discard(&filter_plans[i]);
     for (size_t i=0;i<scene_count;i++) {if (built[i]->scene) obs_scene_release(built[i]->scene);free(built[i]);}
     for (size_t i=0;i<source_count;i++) {bool old=false;for(size_t j=0;j<e->visual_count;j++) if(next[i]==e->visuals[j]) old=true;if(!old) visual_destroy(next[i]);}
     return false;

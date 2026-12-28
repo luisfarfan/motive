@@ -98,13 +98,13 @@ impl Studio {
                     .child(
                         quiet(
                             ("use-asset", i),
-                            if row.asset.kind == AssetKind::Image {
-                                "Crear imagen"
-                            } else {
-                                "Crear video"
+                            match row.asset.kind {
+                                AssetKind::Image => "Crear imagen",
+                                AssetKind::Video => "Crear video",
+                                AssetKind::Lut => "LUT · se usa desde Filtros",
                             },
                         )
-                        .disabled(busy || row.error.is_some())
+                        .disabled(busy || row.error.is_some() || row.asset.kind == AssetKind::Lut)
                         .on_click(cx.listener({
                             let asset = row.asset.clone();
                             move |v, _, w, cx| {

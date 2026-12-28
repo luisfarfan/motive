@@ -25,6 +25,12 @@ unsafe extern "C" {
         json: *const c_char,
         reconnect: *const c_char,
     ) -> bool;
+    fn motive_sync_source_filters(
+        engine: *mut c_void,
+        source: *const c_char,
+        filters: *const c_char,
+    ) -> bool;
+    fn motive_video_filter_state(engine: *mut c_void) -> *mut c_char;
     fn motive_poll_overlays(engine: *mut c_void);
     fn motive_overlay_state(engine: *mut c_void) -> *mut c_char;
     fn motive_overlay_capabilities(engine: *mut c_void) -> *mut c_char;
@@ -265,6 +271,21 @@ impl Engine {
         let graph = CString::new(serde_json::to_string(graph)?)?;
         let reconnect = CString::new(reconnect)?;
         self.checked(unsafe { motive_sync_graph(self.raw, graph.as_ptr(), reconnect.as_ptr()) })
+    }
+    /// Reconcile one source's filter chain without rebuilding scenes or sources.
+    pub fn sync_source_filters(
+        &mut self,
+        source: &str,
+        filters: &serde_json::Value,
+    ) -> anyhow::Result<()> {
+        let source = CString::new(source)?;
+        let filters = CString::new(serde_json::to_string(filters)?)?;
+        self.checked(unsafe {
+            motive_sync_source_filters(self.raw, source.as_ptr(), filters.as_ptr())
+        })
+    }
+    pub fn video_filter_state(&self) -> serde_json::Value {
+        self.overlay_json(unsafe { motive_video_filter_state(self.raw) })
     }
     fn overlay_json(&self, raw: *mut c_char) -> serde_json::Value {
         if raw.is_null() {

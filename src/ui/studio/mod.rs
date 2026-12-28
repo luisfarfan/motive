@@ -41,6 +41,7 @@ pub struct Studio {
     connectors_ui: connectors::ConnectorsUi,
     deck_ui: show_control::DeckUi,
     studio_view: studio_mode::StudioView,
+    filters_ui: filters::FiltersUi,
     #[cfg(feature = "ui-profiler")]
     ui_profile: Option<profiling::Profile>,
 }
@@ -178,6 +179,7 @@ impl Studio {
             connectors_ui,
             deck_ui: show_control::DeckUi::default(),
             studio_view: studio_mode::StudioView::default(),
+            filters_ui: filters::FiltersUi::default(),
             #[cfg(feature = "ui-profiler")]
             ui_profile: profiling::Profile::new(window),
         }
@@ -242,6 +244,7 @@ impl Studio {
 mod audio;
 mod chrome;
 mod creative;
+mod filters;
 mod panels;
 mod scenes;
 mod sources;

@@ -123,6 +123,9 @@ impl ReplayBuffer {
     pub fn busy(&self) -> bool {
         self.native_busy
     }
+    pub fn last_save(&self) -> &ReplaySave {
+        &self.save
+    }
     fn recovery_required(&self) -> bool {
         self.failure.is_some()
     }
@@ -287,7 +290,7 @@ impl Production {
         self.extras.replay.observe(native);
         started
     }
-    pub(super) fn save_replay(&mut self) -> anyhow::Result<()> {
+    pub(in crate::core) fn save_replay(&mut self) -> anyhow::Result<()> {
         let native = self.engine.replay_observation();
         self.extras.replay.observe(native);
         let replay = &self.extras.replay;

@@ -174,6 +174,7 @@ pub fn send(command: Value, origin: &str) -> Value {
         || crate::core::connectors::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::filters::protocol::is_query(command["op"].as_str().unwrap_or(""))
         || crate::core::social::is_query(command["op"].as_str().unwrap_or(""))
+        || crate::core::clip_runtime::is_query(command["op"].as_str().unwrap_or(""))
         || matches!(
             command["op"].as_str(),
             Some(
@@ -241,6 +242,7 @@ pub(crate) fn tool(
             | "stop_output_target"
             | "cancel_output_target"
             | "cancel_remux"
+            | "cancel_clip"
             | "cancel_all_outputs"
             | "request_shutdown"
             | "cancel_transition"
@@ -725,6 +727,7 @@ pub fn tools() -> Vec<Value> {
     }
     result.extend(crate::core::overlays::protocol::tools());
     result.extend(crate::core::studio_extras::tools());
+    result.extend(crate::core::clip_runtime::tools());
     result.extend(crate::core::audio::processing::tools());
     result.extend(crate::core::connectors::tools());
     result.extend(crate::core::filters::protocol::tools());

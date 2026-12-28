@@ -155,7 +155,7 @@ fn output_id(id: &str) -> Result<String> {
 fn native_path(path: &Path) -> Result<CString> {
     CString::new(path.as_os_str().as_bytes()).map_err(|_| error("RECORDINGS_DIRECTORY_INVALID"))
 }
-fn free_space(directory: &Path) -> Result<u64> {
+pub(crate) fn free_space(directory: &Path) -> Result<u64> {
     let path = native_path(directory)?;
     let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statfs(path.as_ptr(), &mut stat) } != 0 {
@@ -206,7 +206,7 @@ fn convert(
 }
 
 /// Atomic and exclusive: an MP4 that appeared meanwhile is never overwritten.
-fn publish(partial: &Path, output: &Path) -> Result<()> {
+pub(crate) fn publish(partial: &Path, output: &Path) -> Result<()> {
     let (from, to) = (native_path(partial)?, native_path(output)?);
     if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
         Ok(())

@@ -39,6 +39,9 @@ impl Studio {
         let p = Palette::new(self.dark);
         let snapshot = self.production.recordings_snapshot();
         let closing = self.recordings_closing();
+        if let Some(editor) = self.clip_editor(cx) {
+            return editor;
+        }
         let mut body = col().gap(px(10.))
             .child(label(snapshot.directory, p.secondary))
             .child(label("Carpeta local de grabaciones. El tamaño corresponde a la última actualización.", p.muted))
@@ -49,6 +52,7 @@ impl Studio {
         if let Some(remux) = &snapshot.remux {
             body = body.child(self.remux_line(cx, remux));
         }
+        body = body.children(self.clip_line(cx));
         if let Some(error) = snapshot.error {
             body = body.child(label(
                 format!(
@@ -80,13 +84,26 @@ impl Studio {
                 RecordingState::ClosedUnverified => ("Por verificar", p.secondary),
             };
             let id = recording.id.clone();
+            let clip_source = id.clone();
             body = body.child(
                 col()
                     .gap(px(5.))
                     .py(px(8.))
                     .border_t_1()
                     .border_color(p.line)
-                    .child(label(recording.id, p.ink))
+                    .child(
+                        row()
+                            .child(label(recording.id, p.ink).min_w_0().truncate())
+                            .when(recording.clip, |row| {
+                                row.child(
+                                    label("Clip 9:16", p.ready)
+                                        .flex_none()
+                                        .px(px(6.))
+                                        .rounded(px(4.))
+                                        .bg(p.sunken),
+                                )
+                            }),
+                    )
                     .child(label(
                         format!("{caption} · {}", size(recording.bytes)),
                         color,
@@ -96,6 +113,17 @@ impl Studio {
                     })
                     .child(
                         row()
+                            .flex_wrap()
+                            .when(recording.clippable && !recording.clip, |row| {
+                                row.child(
+                                    quiet(("clip-recording", index), "Clip vertical")
+                                        .tooltip("Elige encuadre y duración; conserva la grabación")
+                                        .disabled(closing)
+                                        .on_click(cx.listener(move |view, _, _, cx| {
+                                            view.open_clip(clip_source.clone(), cx)
+                                        })),
+                                )
+                            })
                             .when(recording.remuxable, |row| {
                                 row.child(
                                     self.action(

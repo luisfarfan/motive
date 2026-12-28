@@ -38,6 +38,8 @@ pub enum HotkeyAction {
     SelectScene { scene_id: String },
     ToggleRecording,
     SaveReplay,
+    /// Saves the replay and makes a vertical clip with the quick framing.
+    SaveReplayClip,
     ToggleMute { input_id: String },
     TransitionPreview,
     LiveDeck { button_id: String },
@@ -200,6 +202,7 @@ impl Production {
         Some(match action {
             HotkeyAction::ToggleRecording => "Iniciar o detener la grabación".into(),
             HotkeyAction::SaveReplay => "Guardar repetición".into(),
+            HotkeyAction::SaveReplayClip => "Guardar repetición y crear clip vertical".into(),
             HotkeyAction::TransitionPreview => "Transición de Vista previa a Programa".into(),
             HotkeyAction::SelectScene { scene_id } => {
                 format!("Escena · {}", self.graph().scene(scene_id).ok()?.name)
@@ -244,6 +247,7 @@ impl Production {
         let mut actions = vec![
             HotkeyAction::ToggleRecording,
             HotkeyAction::SaveReplay,
+            HotkeyAction::SaveReplayClip,
             HotkeyAction::TransitionPreview,
         ];
         actions.extend(
@@ -298,7 +302,7 @@ impl Production {
             .collect();
         json!({"bindings":bindings,"limit":LIMIT,"error":self.extras.hotkeys.load_error,
             "assignment":"local_ui_only","permissions_required":[],
-            "actions":["select_scene","toggle_recording","save_replay","toggle_mute","transition_preview","live_deck"]})
+            "actions":["select_scene","toggle_recording","save_replay","save_replay_clip","toggle_mute","transition_preview","live_deck"]})
     }
     pub fn hotkeys_error(&self) -> Option<&'static str> {
         self.extras.hotkeys.load_error
@@ -407,6 +411,9 @@ impl Production {
                 }
             }
             HotkeyAction::SaveReplay => Command::StudioExtras(Extras::SaveReplay),
+            HotkeyAction::SaveReplayClip => {
+                Command::Clip(crate::core::clip_runtime::ClipCommand::SaveReplayClip)
+            }
             HotkeyAction::TransitionPreview => Command::StudioExtras(Extras::TransitionPreview),
             HotkeyAction::ToggleMute { input_id } => Command::SetAudioMute {
                 input_id: input_id.clone(),
@@ -468,6 +475,7 @@ mod tests {
             json!({"kind":"select_scene","scene_id":"scene-1"}),
             json!({"kind":"toggle_recording"}),
             json!({"kind":"save_replay"}),
+            json!({"kind":"save_replay_clip"}),
             json!({"kind":"toggle_mute","input_id":"input-1"}),
             json!({"kind":"transition_preview"}),
             json!({"kind":"live_deck","button_id":"goal"}),

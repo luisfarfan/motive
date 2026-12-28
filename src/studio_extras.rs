@@ -159,6 +159,7 @@ impl Production {
     pub(super) fn poll_studio_extras(&mut self) {
         self.poll_studio_mode();
         self.poll_replay();
+        self.poll_clips();
         self.poll_hotkeys();
     }
 }

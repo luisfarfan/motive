@@ -115,8 +115,16 @@ class Owner:
             channel.connect(str(SOCKET))
             assert channel.getsockopt(0, 2) == self.pid, 'Connected peer is not the owner started here'
             channel.sendall((json.dumps({'command': command, 'origin': 'cli'}) + '\n').encode())
-            with channel.makefile('rb') as response:
-                value = json.loads(response.readline(8 * 1024 * 1024))
+            try:
+                with channel.makefile('rb') as response:
+                    value = json.loads(response.readline(8 * 1024 * 1024))
+            except TimeoutError:
+                # No answer at all in 20 s: keep where every thread of the owner is, and the machine load.
+                self.timeouts += 1
+                (self.out / f'no-answer-{self.timeouts}-{op}.load.txt').write_text(f'load averages {os.getloadavg()}\n')
+                subprocess.run(['/usr/bin/sample', str(self.pid), '2', '-file', str(self.out / f'no-answer-{self.timeouts}-{op}.sample.txt')],
+                               capture_output=True, timeout=60)
+                raise
         elapsed = round(time.monotonic() - started, 3)
         if (value.get('error') or {}).get('code') == 'TIMEOUT':
             # Keep what the owner was doing when it missed its answer window.
@@ -278,7 +286,7 @@ def main():
     BINARY = args.binary.resolve()
     assert BINARY.parent == ROOT / 'target/debug', 'The owner must run from this checkout'
     owner = Owner(out)
-    report = {'status': 'FAIL', 'owner_pid': owner.pid, 'binary': str(BINARY),
+    report = {'status': 'FAIL', 'owner_pid': owner.pid, 'binary': str(BINARY), 'load_averages_at_start': os.getloadavg(),
               'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()}
     suite = Suite(owner, out)
     try:
@@ -289,6 +297,7 @@ def main():
     except Exception as error:   # keep the partial evidence and the reason
         report['error'] = repr(error)
     finally:
+        report['load_averages_at_end'] = os.getloadavg()
         report['owner_exit'] = owner.stop()
         report['socket_removed'] = not SOCKET.exists()
         report['checks'] = suite.checks

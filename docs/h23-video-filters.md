@@ -83,7 +83,10 @@ desconocido o ajustes en bruto), `INVALID_FILTER_SETTINGS`,
 3. **Ediciones durante la grabación o la emisión.** Todas las operaciones de
    filtros se admiten con salidas activas; solo se rechazan con el cierre en
    curso. Usan una ruta nativa ligera (`motive_sync_source_filters`) que no
-   reconstruye la escena ni toca los codificadores. Verificado en §5.
+   reconstruye la escena ni toca los codificadores. La primera versión de este
+   documento lo daba por verificado habiendo probado en vivo solo dos tipos, y
+   era falso para recorte y escala: §10 cuenta el defecto, el arreglo y la
+   comprobación con los catorce tipos.
 4. **Preparar y confirmar.** El puente crea y configura todos los filtros de la
    cadena antes de adjuntar ninguno; si uno falla no cambia nada y el grafo de
    Rust se conserva. `motive_sync_graph` vuelve a aplicar la cadena cuando las
@@ -201,7 +204,8 @@ También verificado en esa ejecución:
 - **edición durante la grabación**: MKV H.264 960 × 540 de 184 fotogramas en un
   único flujo continuo; el retardo y una corrección de color añadidos a mitad
   cambian solo los fotogramas posteriores. Las 148 ediciones de filtros de la
-  ejecución tardaron 6 ms de mediana (máximo 0,12 s).
+  ejecución tardaron 6 ms de mediana (máximo 0,12 s). Esa prueba no añadía
+  recorte ni escala; la que cubre todos los tipos está en §10.
 
 ### UI
 
@@ -293,3 +297,143 @@ con los de ninguna otra rama conocida.
 - El inspector de capa limita su alto a 540 px y antepone cuatro botones de
   capa: los ajustes de un filtro largo quedan bajo el pliegue y hay que
   desplazarse. Reordenar ese panel es una decisión de diseño aparte.
+
+## 10. Corrección: recorte y escala cortaban la grabación (QA D1)
+
+**Defecto.** `docs/h23-qa.md`, D1: añadir «Recortar» o «Escala» con una
+grabación en curso la detenía (28 de 28 pruebas dirigidas) y el siguiente
+inicio fallaba con `RECOVERY_REQUIRED` hasta reconectar la fuente.
+
+**Lo que mi informe decía mal.** §3.3 y §5 afirmaban que toda edición de
+filtros se admite con salidas activas, pero la prueba en vivo solo añadía
+`render_delay` y `color_correction`. Los dos tipos que cambian el tamaño de la
+fuente no se habían añadido nunca durante una grabación.
+
+### Causa
+
+No era el codificador ni una reconstrucción de la fuente. `apply_filter`
+sondea la salud del grafo en la misma llamada en que adjunta el filtro.
+`visual_health` (`native/graph.inc`) daba la fuente por no lista si
+`obs_source_get_width/height` devolvía 0, y con filtros ese tamaño es el que
+declara el último filtro de la cadena. `crop_filter` y `scale_filter` declaran
+0 × 0 hasta su primer tick de vídeo, así que el sondeo veía
+`CAPTURE_NOT_READY`, lo trataba como una captura caída y cancelaba todas las
+salidas. Es una carrera con el hilo de vídeo; por eso QA vio que «no siempre»
+fallaba.
+
+Reproducido con una instancia propia sobre `9239298`
+(`var/evidence/h23-live-size-before-crop`): la propia respuesta de
+`add_video_filter` con `crop` trae `output: "stopping"` y
+`last_fault: ["CAPTURE_NOT_READY"]`; un segundo después, `idle`.
+
+### Arreglo
+
+1. **La grabación ya no se corta** (`06fa205`). «Lista» pasa a ser el tamaño
+   propio de la fuente, antes de sus filtros
+   (`obs_source_get_base_width/height`). Sin filtros el valor es el mismo de
+   antes. Efecto buscado: un recorte que deja la capa sin área ya no se
+   diagnostica como captura caída.
+2. **Ningún fotograma sale sin la capa** (`0f5daf2`, `56b0174`). Con la
+   grabación a salvo, la comprobación fotograma a fotograma encontró un
+   segundo defecto, más pequeño y que ya existía: de vez en cuando un
+   fotograma grabado salía sin la capa. Medido sobre `0f5daf2` con 6 020
+   rondas rápidas de añadir y quitar: 16 de 18 950 fotogramas, todos mientras
+   se ejecutaba una orden de quitar. El núcleo cambiaba la cadena desde su
+   hilo en mitad de un fotograma, y libobs no dibuja nada si un filtro pierde
+   su destino mientras se está dibujando
+   (`obs_source_process_filter_tech_end` vuelve sin dibujar;
+   `obs_source_filter_remove` lo deja sin destino fuera de cualquier cerrojo
+   que el dibujo tenga). Añadir tiene una ventana parecida por lectura del
+   código (recorte y escala miden 0 × 0 entre que se adjuntan y su primer
+   tick), aunque ninguno de los fotogramas medidos coincidió con un añadido.
+   Ahora todo cambio de lo que la cadena dibuja (añadir, quitar, reordenar,
+   activar, desactivar) se aplica entre dos fotogramas: se encola como tarea
+   gráfica de libobs, que corre después de dibujar un fotograma y antes del
+   tick del siguiente, y el núcleo espera a que termine. Los cambios de solo
+   ajustes (los deslizadores) siguen directos: libobs ya los aplica en el tick.
+
+### Decisiones
+
+- **Arreglar en vez de rechazar.** El encargo admitía rechazar en vivo los
+  filtros que cambian el tamaño. No hizo falta: la cancelación venía de un
+  diagnóstico equivocado, no de un límite de libobs ni del codificador.
+- **Espera acotada.** El núcleo espera la tarea gráfica 200 ms como mucho. Si
+  el hilo de vídeo no llega, aplica el cambio desde su hilo como antes, la
+  tarea encolada no hace nada y el caso queda contado en
+  `status.video_filters.runtime.live_commits.late`. Preferí eso a una espera
+  sin límite, que colgaría el núcleo y la UI si el hilo de vídeo está parado.
+  En ese caso extremo el fotograma puede volver a salir sin la capa.
+- **Coste.** Añadir, quitar y activar tardan hasta un fotograma más: a 30 FPS,
+  33 ms. Medido por socket en la ejecución final, 32 a 35 ms de mediana por
+  orden frente a 7 ms antes del cambio (las órdenes de la prueba llegan justo
+  después de un fotograma, el peor caso). Un cambio de ajustes sigue en 5 a
+  14 ms.
+- **`motive_sync_graph` no cambia.** La sincronización completa del grafo
+  adjunta cadenas a fuentes que se están creando; no se midió con una
+  grabación en curso.
+
+### Evidencia
+
+`scripts/verify_h23_video_filters.py` tiene una comprobación nueva,
+`live_every_kind`: una sola grabación real en una instancia propia en la que
+cada tipo disponible se añade, se desactiva, se activa y se quita (14 tipos,
+4 órdenes cada uno); recorte y escala reciben además ajustes que cambian el
+tamaño de la fuente, solos y encadenados; y se repiten rondas rápidas de añadir
+y quitar. Exige que tras cada orden, y en un `status` posterior, la salida siga
+en `recording` sin `issues` ni `last_fault`; que el archivo sea un único flujo
+H.264 960 × 540 con los fotogramas que corresponden a su duración y sin huecos
+entre marcas de tiempo; que cada fotograma grabado durante las ediciones de
+recorte y escala coincida con uno de los aspectos estables de la capa; y que
+ningún cambio se aplicara tarde. `--only live` la ejecuta sola, `--rapid` y
+`--pause` fijan las rondas rápidas y `--binary` la lanza contra otra
+compilación de este mismo checkout.
+
+| Ejecución (`var/evidence/…`) | Árbol | Resultado |
+|---|---|---|
+| `h23-live-kinds-before-1` | `9239298` | las 5 comprobaciones fallan: la grabación termina con el primer `crop` (133 fotogramas de los 1 252 esperados) |
+| `h23-live-kinds-after-2` | arreglo 1 | 5 de 5: 1 147 fotogramas en un flujo |
+| `h23-live-kinds-after-stress` | arreglo 1 | la grabación sigue en 1 240 órdenes rápidas; 1 de 4 742 fotogramas sin la capa |
+| `h23-live-kinds-0f5daf2-fast` | añadir entre fotogramas | 12 040 órdenes rápidas; 16 de 18 950 fotogramas sin la capa |
+| `h23-live-kinds-next-fast` | arreglo 2 completo | 12 040 órdenes rápidas; 0 de 20 492 fotogramas sin la capa |
+| `h23-video-filters-bc898e7` | `bc898e7` (código final) | guion completo: **53 de 53**; 184 cambios aplicados entre fotogramas, 0 tardíos; 0 de 683 fotogramas sin la capa; 1 230 fotogramas en un flujo |
+
+`h23-live-kinds-next-fast` se ejecutó con el mismo código nativo que quedó en
+`56b0174`, antes de confirmarlo. Esa ejecución no tenía aún el contador de
+cambios tardíos.
+
+`RUSTUP_TOOLCHAIN=1.99.1 cargo test --locked` sobre `bc898e7`: **275 pruebas,
+0 fallos**.
+
+**Lo que no quedó verificado en el commit final.** La ronda larga (6 020
+rondas rápidas) no llegó a completarse sobre `bc898e7`:
+
+- `h23-live-kinds-bc898e7-fast`: se detuvo en la orden 876. La instancia no
+  respondió a un `remove_video_filter` en 20 s y volvió a responder después
+  (`shutdown` correcto). La carga media de la máquina era de 48 y libobs anotó
+  769 fotogramas retrasados (23,8 %). No hay muestra de hilos de ese momento,
+  así que no está determinado si la espera nueva contribuyó o si fue solo la
+  inanición del proceso con la máquina cargada, que ya estaba descrita en §9.
+- `h23-live-kinds-bc898e7-fast-2`: interrumpida a petición del orquestador
+  con 8 449 ediciones hechas, todas aceptadas, bajo una carga media de más de
+  100. Cinco tardaron más de 200 ms, lo que apunta a cambios aplicados tarde.
+  No tiene informe ni análisis de fotogramas.
+
+Después de `bc898e7` el guion guarda una muestra de hilos y la carga de la
+máquina cuando la instancia no responde, y la carga en cada informe. Ese
+cambio solo se compiló; no se ejecutó completo.
+
+### No verificado
+
+- Emisión en directo: solo se grabó a archivo. La cancelación afectaba a todas
+  las salidas por el mismo camino, pero no se midió con una emisión.
+- La UI: los botones de «Filtros» emiten estas mismas órdenes, pero no se
+  pulsaron (misma limitación que en §5).
+- La app instalada del propietario: no se tocó. Hay que reconstruirla con esta
+  rama para que QA repita D1.
+- Capturas reales (cámara, pantalla, ventana) con recorte o escala en vivo:
+  la fuente de las pruebas es una imagen generada.
+- La sincronización completa del grafo con una grabación en curso.
+- Carga alta: si el hilo de vídeo se retrasa más de 200 ms, el cambio se aplica
+  tarde y la comprobación «ninguno tardío» falla. Pasó con la máquina muy
+  cargada (ver arriba); falta repetir la ronda larga con la máquina libre y
+  decidir si 200 ms es el límite adecuado.

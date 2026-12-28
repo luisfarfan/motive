@@ -368,6 +368,7 @@ impl Studio {
                     Some("CAPTURE_SUSPENDED")=>"macOS suspendió las actualizaciones. Muestra la ventana capturada y comprueba que el contenido avance.",
                     Some("CAPTURE_STOPPED")=>"La captura se detuvo. Revisa la fuente y reconéctala explícitamente cuando las salidas estén detenidas.",
                     Some("CAPTURE_BLANK")=>"macOS informa una pantalla sin imagen. Comprueba la pantalla seleccionada antes de iniciar una salida.",
+                    Some("CAPTURE_PICTURE_EMPTY")=>"La ventana llega sin imagen. Stage Manager o Mission Control pueden haberla apartado: vuelve a mostrarla. Con Stage Manager, agrúpala con las apps que uses o desactívalo.",
                     _=>"No hay buffers recientes. Comprueba el contenido: una ventana estática también puede dejar de entregar buffers.",
                 };
                 label(format!("{name} · {reason}{age}"),p.warn)

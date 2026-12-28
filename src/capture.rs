@@ -55,7 +55,8 @@ pub fn confirmed_failure(source: &Value) -> bool {
             | Delivery::Stopped
             | Delivery::UserStopped
             | Delivery::Failed
-    )
+    ) || delivery(source) == Delivery::EmptyPicture
+        && empty_picture_for(source, EMPTY_LOSS_MS)
 }
 
 /// An explicit return from the safe scene may grant one more fallback attempt.
@@ -165,10 +166,27 @@ pub enum Delivery {
     Receiving,
     StaticOrUnobserved,
     Blank,
+    /// Buffers keep arriving but nothing is painted in them (H23).
+    EmptyPicture,
     Suspended,
     Stopped,
     UserStopped,
     Failed,
+}
+
+/// How long a window must arrive empty before it is reported. Moving it aside
+/// or showing it again empties a few frames.
+const EMPTY_NOTICE_MS: f64 = 500.0;
+/// Leaving Program is not undone automatically, so a short Mission Control
+/// must not be enough to switch to the safe scene.
+const EMPTY_LOSS_MS: f64 = 3000.0;
+
+/// Only a window: an application without windows legitimately paints nothing.
+fn empty_picture_for(source: &Value, ms: f64) -> bool {
+    let d = &source["capture_diagnostics"];
+    source["kind"] == "window"
+        && d["picture"] == "empty"
+        && d["picture_empty_ms"].as_f64().is_some_and(|age| age >= ms)
 }
 
 /// A scalar assessment of SCK delivery, never a claim about pixel freshness.
@@ -199,6 +217,8 @@ pub fn delivery(source: &Value) -> Delivery {
     match d["sample_status"].as_str() {
         Some("suspended") => Delivery::Suspended,
         Some("blank") => Delivery::Blank,
+        // After `idle` too: the last picture delivered is still the empty one.
+        _ if empty_picture_for(source, EMPTY_NOTICE_MS) => Delivery::EmptyPicture,
         Some("idle") => Delivery::StaticOrUnobserved,
         Some("complete" | "started") if d["surface_samples"].as_u64().unwrap_or(0) > 0 => {
             match d["surface_age_ms"].as_f64() {
@@ -216,6 +236,7 @@ pub fn start_blocker(source: &Value) -> Option<&'static str> {
     match delivery(source) {
         Delivery::Suspended => Some("CAPTURE_SUSPENDED"),
         Delivery::Blank => Some("CAPTURE_BLANK"),
+        Delivery::EmptyPicture => Some("CAPTURE_PICTURE_EMPTY"),
         Delivery::Stopped => Some("CAPTURE_STOPPED"),
         Delivery::UserStopped => Some("CAPTURE_USER_STOPPED"),
         Delivery::Failed => Some("CAPTURE_SESSION_FAILED"),
@@ -507,6 +528,33 @@ mod tests {
         assert!(confirmed_failure(&source));
         source["active"] = json!(false);
         assert!(!confirmed_failure(&source));
+    }
+
+    #[test]
+    fn frames_without_a_picture_are_reported_and_only_later_count_as_lost() {
+        let mut s = json!({"kind":"window","active":true,"issue":"","capture_diagnostics":{
+            "phase":"running","sample_status":"complete","surface_samples":900,
+            "surface_age_ms":12,"picture":"empty","picture_empty_ms":120}});
+        assert_eq!(delivery(&s), Delivery::Receiving);
+        s["capture_diagnostics"]["picture_empty_ms"] = json!(600);
+        for status in ["complete", "idle"] {
+            s["capture_diagnostics"]["sample_status"] = json!(status);
+            assert_eq!(delivery(&s), Delivery::EmptyPicture);
+            assert_eq!(start_blocker(&s), Some("CAPTURE_PICTURE_EMPTY"));
+            assert!(!confirmed_failure(&s));
+        }
+        s["capture_diagnostics"]["picture_empty_ms"] = json!(3000);
+        assert!(confirmed_failure(&s));
+        s["capture_diagnostics"]["sample_status"] = json!("suspended");
+        assert_eq!(delivery(&s), Delivery::Suspended);
+        s["capture_diagnostics"]["sample_status"] = json!("complete");
+        s["kind"] = json!("application");
+        assert_eq!(delivery(&s), Delivery::Receiving);
+        s["kind"] = json!("window");
+        s["capture_diagnostics"]["picture"] = json!("painted");
+        s["capture_diagnostics"]["picture_empty_ms"] = Value::Null;
+        assert_eq!(delivery(&s), Delivery::Receiving);
+        assert!(!confirmed_failure(&s));
     }
 
     #[test]

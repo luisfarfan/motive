@@ -1,5 +1,5 @@
 /* Motive observations for the pinned official OBS ScreenCaptureKit module.
- * No media copies, timers, capture reconstruction or rendering changes. */
+ * No media copies (a few pixels are read in place), timers, capture reconstruction or rendering changes. */
 #pragma once
 #include <stdatomic.h>
 #include <stdint.h>
@@ -19,6 +19,10 @@ typedef struct {
     atomic_uint_fast32_t surface_id, presented_surface_id;
     atomic_int status, phase;
     atomic_bool user_stopped;
+    /* Alpha of the delivered picture, checked at most four times a second.
+     * picture: -1 not read, 0 nothing painted, 1 painted. */
+    atomic_uint_fast64_t picture_checked_ns, picture_empty_since_ns;
+    atomic_int picture, picture_max_alpha;
 } motive_sck_diagnostics;
 
 void motive_sck_diagnostics_init(motive_sck_diagnostics *d);

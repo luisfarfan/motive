@@ -5,9 +5,7 @@ impl Studio {
         let graph = self.production.graph();
         let active = self.production.editing_scene().to_owned();
         let studio = self.production.studio_mode_enabled();
-        let live = crate::core::output::OutputTarget::ALL
-            .iter()
-            .any(|target| status["outputs"][target.name()]["phase"] == "active");
+        let live = multistream::on_air(status);
         col()
             .flex_1()
             .min_h_0()

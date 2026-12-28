@@ -257,6 +257,9 @@ impl Studio {
                         "Finalizar solo la transmisión. La grabación continúa si está activa.",
                 }.into()
             }
+            Command::Multistream(_) => {
+                "Finalizar todos los destinos simultáneos. La grabación continúa si está activa.".into()
+            }
             Command::CancelAllOutputs => {
                 "Solicitar la finalización de grabación y transmisión. Una conexión pendiente puede tardar en terminar. El estudio permanece abierto.".into()
             }
